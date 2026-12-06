@@ -18,7 +18,7 @@ MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 PROJECT_ROOT = MODELS_DIR.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
-from model_assets import ensure_antispoof_model
+from model_assets import ensure_antispoof_model, ensure_sface_model, ensure_yunet_model
 
 UPLOADS_DIR = Path(__file__).resolve().parent.parent / "uploads"
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
@@ -63,6 +63,7 @@ def anti_spoof_model_available() -> bool:
 def _get_sface() -> ort.InferenceSession:
     global _sface_session
     if _sface_session is None:
+        ensure_sface_model(SFACE_PATH)
         if not SFACE_PATH.exists():
             raise FileNotFoundError(
                 f"Không tìm thấy model SFace: {SFACE_PATH}\n"
@@ -77,6 +78,7 @@ def _get_sface() -> ort.InferenceSession:
 def _get_yunet() -> ort.InferenceSession:
     global _yunet_session
     if _yunet_session is None:
+        ensure_yunet_model(YUNET_PATH)
         if not YUNET_PATH.exists():
             raise FileNotFoundError(f"Không tìm thấy model YuNet: {YUNET_PATH}")
         _yunet_session = ort.InferenceSession(

@@ -27,7 +27,7 @@ MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 PROJECT_ROOT = MODELS_DIR.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
-from model_assets import ensure_antispoof_model
+from model_assets import ensure_antispoof_model, ensure_sface_model, ensure_yunet_model
 
 SFACE_PATH = MODELS_DIR / "face_recognition_sface_2021dec.onnx"
 YUNET_PATH = MODELS_DIR / "face_detection_yunet_2023mar.onnx"
@@ -161,8 +161,7 @@ def warm_up() -> float:
 def _get_sface() -> ort.InferenceSession:
     global _sess_sface
     if _sess_sface is None:
-        if not SFACE_PATH.exists():
-            raise FileNotFoundError(f"Thiếu SFace model: {SFACE_PATH}")
+        ensure_sface_model(SFACE_PATH)
         _sess_sface = ort.InferenceSession(
             str(SFACE_PATH), sess_options=_so_options, providers=_providers()
         )
@@ -172,8 +171,7 @@ def _get_sface() -> ort.InferenceSession:
 def _get_yunet() -> ort.InferenceSession:
     global _sess_yunet
     if _sess_yunet is None:
-        if not YUNET_PATH.exists():
-            raise FileNotFoundError(f"Thiếu YuNet model: {YUNET_PATH}")
+        ensure_yunet_model(YUNET_PATH)
         _sess_yunet = ort.InferenceSession(
             str(YUNET_PATH), sess_options=_so_options, providers=_providers()
         )
@@ -415,12 +413,17 @@ def detect_largest_face(image_bgr: np.ndarray, score_thresh: float = 0.35) -> Op
     if face is not None:
         return face
 
+    detection_error = None
     try:
         face = _detect_onnx_yunet(image_bgr, score_thresh)
         if face is not None:
             return face
-    except Exception:
-        pass
+    except Exception as exc:
+        detection_error = exc
+
+    # Do not disguise a missing/broken YuNet asset as "no face detected".
+    if not YUNET_PATH.is_file() and detection_error is not None:
+        raise RuntimeError(f"YuNet chưa sẵn sàng: {detection_error}") from detection_error
 
     return _detect_with_haar(image_bgr)
 
