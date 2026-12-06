@@ -28,6 +28,7 @@ import numpy as np
 # still reviews every request before the student is enrolled.
 DESKTOP_LOOKUP_THRESHOLD = 0.28
 DESKTOP_LOOKUP_MARGIN = 0.06
+ATTENDANCE_LATE_AFTER_SECONDS = 15 * 60
 
 app = FastAPI(
     title="Face Attendance System API",
@@ -877,6 +878,8 @@ def get_open_session_by_room(room: str, db: Session = Depends(get_db)):
         "class_id": session.class_id,
         "class_name": cls.name,
         "room": session.room,
+        "start_time": session.start_time,
+        "late_after_seconds": ATTENDANCE_LATE_AFTER_SECONDS,
         "enrolled_count": len(enrollments),
         "approved_face_count": approved_face_count,
         "students": students,
@@ -966,7 +969,7 @@ async def desktop_checkin(
     now = datetime.now(timezone.utc)
     # Simple late rule: > 15 min after start
     status = AttendanceStatus.PRESENT
-    if session.start_time and (now - session.start_time).total_seconds() > 15 * 60:
+    if session.start_time and (now - session.start_time).total_seconds() > ATTENDANCE_LATE_AFTER_SECONDS:
         status = AttendanceStatus.LATE
 
     if rec:
@@ -1212,7 +1215,7 @@ def review_enrollment_request(
             # Session timestamps are written in UTC, so normalize before subtraction.
             if session_start and session_start.tzinfo is None:
                 session_start = session_start.replace(tzinfo=timezone.utc)
-            if session_start and (now - session_start).total_seconds() > 15 * 60:
+            if session_start and (now - session_start).total_seconds() > ATTENDANCE_LATE_AFTER_SECONDS:
                 attendance_status = AttendanceStatus.LATE
             if record is None:
                 db.add(AttendanceRecord(
@@ -1247,7 +1250,7 @@ def desktop_result(data: schemas.DesktopResult, db: Session = Depends(get_db)):
 
     now = datetime.now(timezone.utc)
     status = AttendanceStatus.PRESENT
-    if session.start_time and (now - session.start_time).total_seconds() > 15 * 60:
+    if session.start_time and (now - session.start_time).total_seconds() > ATTENDANCE_LATE_AFTER_SECONDS:
         status = AttendanceStatus.LATE
 
     rec = db.query(AttendanceRecord).filter(

@@ -12,7 +12,8 @@ import threading
 import time
 import tkinter as tk
 from tkinter import ttk
-from datetime import datetime
+from datetime import datetime, timezone
+from math import ceil
 from pathlib import Path
 from collections import deque
 
@@ -65,6 +66,9 @@ class FaceAttendanceApp:
         self.cap = None
         self.running = False
         self.session_id = None
+        self.session_start_time = None
+        self.late_after_seconds = 15 * 60
+        self.countdown_after_id = None
         self.room = None
         self.class_name = ""
         self.gallery = []  # [(id, name, emb np)]
@@ -181,8 +185,19 @@ class FaceAttendanceApp:
         info_card = tk.Frame(top_row, bg="#FFFFFF",
                              highlightthickness=1, highlightbackground="#E7E4F0")
         info_card.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
+        countdown_card = tk.Frame(info_card, bg="#F8F7FC", highlightthickness=1,
+                                  highlightbackground="#E7E4F0")
+        countdown_card.pack(fill="x", padx=16, pady=(14, 8))
+        tk.Label(countdown_card, text="HẠN ĐIỂM DANH",
+                 fg="#77718E", bg="#F8F7FC",
+                 font=("Segoe UI", 9, "bold")).pack(pady=(7, 0))
+        self.attendance_countdown_label = tk.Label(
+            countdown_card, text="Chưa đồng bộ buổi học", fg="#667085",
+            bg="#F8F7FC", font=("Segoe UI", 16, "bold"),
+        )
+        self.attendance_countdown_label.pack(pady=(0, 7))
         tk.Label(info_card, text="Thông tin sinh viên", fg="#5184B8", bg="#FFFFFF",
-                 font=("Segoe UI", 11, "bold"), anchor="w").pack(fill="x", padx=16, pady=(14, 12))
+                 font=("Segoe UI", 11, "bold"), anchor="w").pack(fill="x", padx=16, pady=(8, 12))
         self.student_name_label = tk.Label(info_card, text="Chưa nhận diện", fg="#28364A",
                                            bg="#FFFFFF", font=("Segoe UI", 17, "bold"), anchor="w")
         self.student_name_label.pack(fill="x", padx=16, pady=(4, 8))
@@ -304,6 +319,52 @@ class FaceAttendanceApp:
                 self.root.after(0, lambda: self.status_label.configure(text=text))
         except Exception:
             pass
+
+    @staticmethod
+    def _parse_session_start_time(value):
+        if not isinstance(value, str) or not value.strip():
+            return None
+        try:
+            start_time = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if start_time.tzinfo is None:
+            start_time = start_time.replace(tzinfo=timezone.utc)
+        return start_time.astimezone(timezone.utc)
+
+    def _start_attendance_countdown(self, start_time, late_after_seconds):
+        if self.countdown_after_id is not None:
+            self.root.after_cancel(self.countdown_after_id)
+            self.countdown_after_id = None
+
+        self.session_start_time = self._parse_session_start_time(start_time)
+        self.late_after_seconds = int(late_after_seconds or 15 * 60)
+        if self.session_start_time is None:
+            self.attendance_countdown_label.configure(
+                text="Không có thời điểm mở buổi", fg="#B54708"
+            )
+            self.log("Không nhận được thời điểm mở buổi; không thể hiển thị đếm ngược đi trễ.")
+            return
+        self._update_attendance_countdown()
+
+    def _update_attendance_countdown(self):
+        self.countdown_after_id = None
+        if self.session_start_time is None:
+            return
+
+        elapsed = max(
+            0.0, (datetime.now(timezone.utc) - self.session_start_time).total_seconds()
+        )
+        if elapsed <= self.late_after_seconds:
+            remaining = ceil(self.late_after_seconds - elapsed)
+            text = f"Còn {remaining // 60:02d}:{remaining % 60:02d}"
+            color = "#318A67"
+        else:
+            late = int(elapsed - self.late_after_seconds)
+            text = f"ĐÃ TRỄ {late // 60:02d}:{late % 60:02d}"
+            color = "#B42318"
+        self.attendance_countdown_label.configure(text=text, fg=color)
+        self.countdown_after_id = self.root.after(1000, self._update_attendance_countdown)
 
     def _show_student_result(self, result: EdgeResult):
         """Update the student card and keep one attendance row per student."""
@@ -576,6 +637,9 @@ class FaceAttendanceApp:
             self.session_id = data["session_id"]
             self.room = room
             self.class_name = data.get("class_name", "")
+            self._start_attendance_countdown(
+                data.get("start_time"), data.get("late_after_seconds")
+            )
             # Thu thập mọi mẫu embedding (mỗi SV có thể nhiều ảnh)
             raw_samples = []
             sample_source_ids = {}
