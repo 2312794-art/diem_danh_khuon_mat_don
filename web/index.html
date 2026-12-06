@@ -1378,9 +1378,10 @@
           <div id="my-faces-list" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">Đang tải...</div>
         </div>`;
 
+      const listEl = document.getElementById('my-faces-list');
       try {
-        const faces = await api('/api/face/my');
-        const listEl = document.getElementById('my-faces-list');
+        const response = await api('/api/face/my');
+        const faces = Array.isArray(response.images) ? response.images : [];
         if (!faces.length) {
           listEl.innerHTML = '<p class="text-gray-500 col-span-full">Chưa có dữ liệu khuôn mặt nào.</p>';
           return;
@@ -1395,6 +1396,7 @@
         `).join('');
       } catch (e) {
         console.error(e);
+        listEl.textContent = 'Không tải được ảnh khuôn mặt. Vui lòng kiểm tra kết nối máy chủ rồi thử lại.';
       }
     }
 
