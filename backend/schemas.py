@@ -87,6 +87,7 @@ class ClassCreate(BaseModel):
 
 class ClassUpdate(BaseModel):
     name: Optional[str] = None
+    course_id: Optional[int] = None
     lecturer_id: Optional[int] = None
     room: Optional[str] = None
     semester: Optional[str] = None

@@ -238,7 +238,19 @@ def update_course(
     course = db.query(Course).filter(Course.id == course_id).first()
     if not course:
         raise HTTPException(404, "Không tìm thấy học phần")
-    for k, v in data.model_dump(exclude_unset=True).items():
+    updates = data.model_dump(exclude_unset=True)
+    field_labels = {"code": "Mã học phần", "name": "Tên học phần", "credits": "Số tín chỉ"}
+    for field, label in field_labels.items():
+        if field in updates and updates[field] is None:
+            raise HTTPException(400, f"{label} không được để trống")
+    if "code" in updates:
+        if not updates["code"]:
+            raise HTTPException(400, "Mã học phần không được để trống")
+        if db.query(Course).filter(
+            Course.code == updates["code"], Course.id != course_id
+        ).first():
+            raise HTTPException(400, "Mã học phần đã tồn tại")
+    for k, v in updates.items():
         setattr(course, k, v)
     db.commit()
     db.refresh(course)
@@ -300,7 +312,13 @@ def update_class(
         raise HTTPException(404)
     if current_user.role == UserRole.LECTURER and cls.lecturer_id != current_user.id:
         raise HTTPException(403)
-    for k, v in data.model_dump(exclude_unset=True).items():
+    updates = data.model_dump(exclude_unset=True)
+    if "course_id" in updates:
+        if updates["course_id"] is None or not db.query(Course).filter(
+            Course.id == updates["course_id"]
+        ).first():
+            raise HTTPException(400, "Học phần không tồn tại")
+    for k, v in updates.items():
         setattr(cls, k, v)
     db.commit()
     db.refresh(cls)
