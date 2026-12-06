@@ -112,6 +112,17 @@ class ClassOut(BaseModel):
         from_attributes = True
 
 
+class ClassStatsOut(BaseModel):
+    class_id: int
+    total_students: int
+    total_sessions: int
+    completed_sessions: int
+    present_count: int
+    late_count: int
+    absent_count: int
+    attendance_rate: float
+
+
 # ---------- Enrollment ----------
 class EnrollmentCreate(BaseModel):
     student_id: int
