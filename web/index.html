@@ -354,6 +354,7 @@
     let adminCourseCatalog = [];
     let adminClassCatalog = [];
     let adminLecturerCatalog = [];
+    let attendanceExportFileNames = new Map();
 
     // Camera state (student face upload)
     let cameraStream = null;
@@ -1558,6 +1559,7 @@
       };
 
       const sessions = await api('/api/sessions');
+      attendanceExportFileNames = buildAttendanceExportFileNames(classes, sessions);
       document.getElementById('session-list').innerHTML = `<table class="w-full text-sm"><thead><tr class="border-b text-left">
         <th class="py-2">ID</th><th>Lớp</th><th>Phòng</th><th>Ngày</th><th>Trạng thái</th><th></th></tr></thead><tbody>
         ${sessions.map(s => {
@@ -1593,6 +1595,21 @@
       renderAttendance();
     }
 
+    function safeFileNamePart(value) {
+      return String(value || '').trim()
+        .replace(/[<>:"/\\|?*\u0000-\u001F]/g, '_')
+        .replace(/\s+/g, '_')
+        .replace(/[. ]+$/g, '') || 'lop';
+    }
+
+    function buildAttendanceExportFileNames(classes, sessions) {
+      const classNames = new Map(classes.map(cls => [Number(cls.id), cls.name]));
+      return new Map(sessions.map(session => {
+        const className = safeFileNamePart(classNames.get(Number(session.class_id)));
+        return [Number(session.id), `${className}_buoi_${Number(session.id)}`];
+      }));
+    }
+
     async function viewRecords(id) {
       try {
         const response = await fetch(API + `/api/sessions/${id}/export`, {
@@ -1606,7 +1623,7 @@
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = `diem_danh_buoi_${id}.xlsx`;
+        link.download = `${attendanceExportFileNames.get(Number(id)) || `diem_danh_buoi_${id}`}.xlsx`;
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       } catch (e) { alert(e.message); }
