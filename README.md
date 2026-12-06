@@ -18,15 +18,19 @@
 cd face_attendance
 pip install -r requirements.txt
 
-# 3. Chạy API
+# 3. Cấu hình database
+# Sao chép .env.example thành .env ở thư mục gốc dự án,
+# sau đó sửa DATABASE_URL theo user/password PostgreSQL của bạn.
+
+# 4. Chạy API
 cd backend
 uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 
-# 4. Mở Web
+# 5. Mở Web
 # Mở file web/index.html trong trình duyệt
 # hoặc serve: python -m http.server 5500 --directory web
 
-# 5. Desktop app
+# 6. Desktop app
 python desktop/attendance_app.py
 ```
 
