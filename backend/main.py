@@ -3,6 +3,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime, timezone
@@ -324,12 +325,82 @@ def delete_class(
 def list_students_in_class(
     class_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(auth.get_current_user),
+    current_user: User = Depends(auth.require_role(UserRole.ADMIN, UserRole.LECTURER)),
 ):
+    cls = db.query(Class).filter(Class.id == class_id).first()
+    if not cls:
+        raise HTTPException(404, "Không tìm thấy lớp")
+    if current_user.role == UserRole.LECTURER and cls.lecturer_id != current_user.id:
+        raise HTTPException(403)
     return (
         db.query(Enrollment)
         .filter(Enrollment.class_id == class_id)
         .all()
+    )
+
+
+@app.get("/api/classes/{class_id}/stats", response_model=schemas.ClassStatsOut)
+def class_stats(
+    class_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(auth.require_role(UserRole.ADMIN, UserRole.LECTURER)),
+):
+    """Return a class roster and attendance summary from finalized sessions."""
+    cls = db.query(Class).filter(Class.id == class_id).first()
+    if not cls:
+        raise HTTPException(404, "Không tìm thấy lớp")
+    if current_user.role == UserRole.LECTURER and cls.lecturer_id != current_user.id:
+        raise HTTPException(403)
+
+    total_students = (
+        db.query(func.count(Enrollment.id))
+        .filter(Enrollment.class_id == class_id)
+        .scalar()
+        or 0
+    )
+    sessions = (
+        db.query(AttendanceSession.id, AttendanceSession.is_open)
+        .filter(AttendanceSession.class_id == class_id)
+        .all()
+    )
+    # Open sessions have not finalized absences and should not affect the rate.
+    completed_session_ids = [session.id for session in sessions if not session.is_open]
+
+    counts = {
+        AttendanceStatus.PRESENT: 0,
+        AttendanceStatus.LATE: 0,
+        AttendanceStatus.ABSENT: 0,
+    }
+    if completed_session_ids:
+        rows = (
+            db.query(AttendanceRecord.status, func.count(AttendanceRecord.id))
+            .filter(AttendanceRecord.session_id.in_(completed_session_ids))
+            .group_by(AttendanceRecord.status)
+            .all()
+        )
+        counts.update({attendance_status: count for attendance_status, count in rows})
+
+    recorded_attendances = sum(counts.values())
+    attendance_rate = (
+        round(
+            (counts[AttendanceStatus.PRESENT] + counts[AttendanceStatus.LATE])
+            / recorded_attendances
+            * 100,
+            1,
+        )
+        if recorded_attendances
+        else 0.0
+    )
+
+    return schemas.ClassStatsOut(
+        class_id=class_id,
+        total_students=total_students,
+        total_sessions=len(sessions),
+        completed_sessions=len(completed_session_ids),
+        present_count=counts[AttendanceStatus.PRESENT],
+        late_count=counts[AttendanceStatus.LATE],
+        absent_count=counts[AttendanceStatus.ABSENT],
+        attendance_rate=attendance_rate,
     )
 
 
@@ -369,6 +440,12 @@ def unenroll(
     enr = db.query(Enrollment).filter(Enrollment.id == enrollment_id).first()
     if not enr:
         raise HTTPException(404)
+    if current_user.role == UserRole.LECTURER:
+        cls = db.query(Class).filter(Class.id == enr.class_id).first()
+        if not cls:
+            raise HTTPException(404, "Không tìm thấy lớp")
+        if cls.lecturer_id != current_user.id:
+            raise HTTPException(403)
     db.delete(enr)
     db.commit()
     return {"message": "Đã xóa khỏi lớp"}
