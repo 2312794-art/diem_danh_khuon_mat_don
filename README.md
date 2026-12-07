@@ -1,100 +1,145 @@
-# Hệ thống Điểm danh Gương mặt (Face Attendance System)
+# Hệ thống điểm danh bằng khuôn mặt
 
-## Công nghệ
-- **Backend**: Python 3.12+, FastAPI, SQLAlchemy
-- **Database**: PostgreSQL 16
-- **Nhận diện**: InsightFace (buffalo_l – tương đương / vượt SFace)
-- **Chống giả mạo**: MiniFASNetV2 ONNX; fail closed nếu thiếu model
-- **Web UI**: HTML + Tailwind + Vanilla JS
-- **Desktop**: CustomTkinter / Tkinter + OpenCV
+Ứng dụng quản lý người dùng, học phần, lớp học và buổi điểm danh. Quản trị viên và giảng viên thao tác trên giao diện web; ứng dụng desktop tại phòng học dùng camera để nhận diện và gửi kết quả về máy chủ.
 
-## Cài đặt
+## Yêu cầu
+
+- Git
+- Python 3.12
+- PostgreSQL 16
+- Webcam cho máy chạy ứng dụng desktop
+- Kết nối Internet lần đầu để tải các model AI nếu chúng chưa có trong thư mục `models/`
+
+## Cài đặt lần đầu
+
+### 1. Tải mã nguồn
 
 ```bash
-# 1. PostgreSQL (đã tạo user/db)
-# User: faceattend / Password: faceattend123 / DB: faceattend
+git clone https://github.com/2312794-art/diem_danh_khuon_mat_don.git
+cd diem_danh_khuon_mat_don
+```
 
-# 2. Python deps
-cd face_attendance
-pip install -r requirements.txt
+### 2. Tạo cơ sở dữ liệu PostgreSQL
 
-# 3. Cấu hình database
-# Sao chép .env.example thành .env ở thư mục gốc dự án,
-# sau đó sửa DATABASE_URL theo user/password PostgreSQL của bạn.
+Tạo user và database bằng tài khoản quản trị PostgreSQL. Ví dụ trong `psql`:
 
-# 4. Chạy API
+```sql
+CREATE USER faceattend WITH PASSWORD 'doi_mat_khau_nay';
+CREATE DATABASE faceattend OWNER faceattend;
+```
+
+### 3. Tạo môi trường Python và cài thư viện
+
+Tại thư mục gốc của dự án:
+
+```bash
+python -m venv .venv
+```
+
+Kích hoạt môi trường ảo rồi cài các thư viện:
+
+```powershell
+# Windows PowerShell
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+```bash
+# macOS / Linux
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+### 4. Cấu hình kết nối cơ sở dữ liệu
+
+Sao chép `.env.example` thành `.env` tại thư mục gốc:
+
+```powershell
+# Windows PowerShell
+Copy-Item .env.example .env
+```
+
+```bash
+# macOS / Linux
+cp .env.example .env
+```
+
+Mở `.env` và đặt `DATABASE_URL` theo user, mật khẩu, host, port và database của bạn. Ví dụ:
+
+```env
+DATABASE_URL=postgresql+psycopg2://faceattend:doi_mat_khau_nay@127.0.0.1:5432/faceattend
+```
+
+Nếu mật khẩu chứa ký tự đặc biệt như `@` hoặc `/`, hãy URL-encode mật khẩu trong URL kết nối.
+
+## Khởi chạy ứng dụng
+
+### Máy chủ và giao diện web
+
+Từ thư mục gốc, kích hoạt môi trường Python nếu chưa kích hoạt, sau đó chạy API từ thư mục `backend`:
+
+```powershell
 cd backend
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload
-
-# 5. Mở Web
-# Mở file web/index.html trong trình duyệt
-# hoặc serve: python -m http.server 5500 --directory web
-
-# 6. Desktop app
-python desktop/attendance_app.py
+python -m uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-## Tài khoản mặc định
-- **Admin**: `admin` / `admin123`
+Khi chạy lần đầu, ứng dụng tự tạo các bảng trong database và tạo tài khoản quản trị mặc định nếu tài khoản đó chưa tồn tại. Mở các địa chỉ sau trên trình duyệt:
 
-## Luồng sử dụng
+- Giao diện web: <http://127.0.0.1:8000>
+- Tài liệu API: <http://127.0.0.1:8000/docs>
 
-### Admin
-1. Đăng nhập → Quản lý người dùng (thêm GV, SV)
-2. Tạo học phần, lớp học (gán phòng, ví dụ A101)
-3. Phê duyệt dữ liệu khuôn mặt SV gửi lên
-4. Xem log ảnh giả mạo
+Hãy dùng giao diện web được phục vụ từ máy chủ thay vì mở trực tiếp `web/index.html`.
 
-### Giảng viên
-1. Đăng nhập → Xem lớp của mình
-2. Thêm sinh viên vào lớp
-3. Mở buổi điểm danh (chọn class_id + phòng)
-4. Mở mục **Yêu cầu thêm SV** trên web để duyệt sinh viên đã có hồ sơ nhưng chưa thuộc lớp
-5. Đóng buổi → xem thống kê
+### Ứng dụng desktop tại phòng học
 
-### Sinh viên
-1. Đăng nhập → Upload ảnh khuôn mặt (chờ admin duyệt)
-2. Xem lịch sử điểm danh
+Mở một cửa sổ terminal khác tại thư mục gốc của dự án, kích hoạt cùng môi trường Python rồi chạy:
 
-### Desktop (phòng học)
-1. Nhập mã phòng đã tạo trên web (vd: A101)
-2. Bấm **Kết nối buổi học** (phải có session đang mở)
-3. Bật camera → hệ thống tự nhận diện + chống spoof
-4. Nếu tìm thấy hồ sơ SV ngoài lớp, desktop tự gửi yêu cầu lên web giảng viên (không cần đăng nhập giảng viên ở desktop); chỉ ghi danh/điểm danh sau khi giảng viên duyệt
-5. Khi phát hiện ảnh giả mạo → log ảnh về server
-
-## API chính
-- `POST /api/auth/login`
-- `CRUD /api/users`, `/api/courses`, `/api/classes`
-- `POST /api/face/upload` (SV)
-- `POST /api/face/{id}/review` (Admin)
-- `POST /api/sessions` (mở buổi điểm danh)
-- `GET  /api/desktop/room/{room}/session`
-- `POST /api/desktop/session/{id}/enrollment-requests`
-- `GET  /api/lecturer/enrollment-requests` / `POST /api/lecturer/enrollment-requests/{id}/review`
-- `POST /api/desktop/checkin` (desktop gửi frame)
-
-## Ghi chú chống giả mạo
-Desktop và backend dùng MiniFASNetV2 ONNX ở `models/antispoof_minifasnet.onnx`.
-Ứng dụng crop vùng mặt mở rộng theo đúng tiền xử lý của model, rồi phân lớp thật/giả.
-Nếu model thiếu hoặc inference lỗi, điểm danh và upload ảnh khuôn mặt bị từ chối an toàn;
-không dùng heuristic độ nét/màu vì ảnh trên màn hình điện thoại có thể vượt qua heuristic đó.
-
-Model tham khảo từ [yakhyo/face-anti-spoofing](https://github.com/yakhyo/face-anti-spoofing),
-MiniFASNetV2 ONNX; mã nguồn phát hành theo Apache-2.0. Xem `models/ANTI_SPOOFING_MODEL.md`.
-
-## Cấu trúc thư mục
+```powershell
+python desktop\attendance_app.py
 ```
-face_attendance/
-├── backend/          # FastAPI
-│   ├── main.py
-│   ├── database.py
-│   ├── auth.py
-│   ├── schemas.py
-│   └── face_utils.py
-├── web/index.html    # Web UI
-├── desktop/attendance_app.py
-├── uploads/          # Ảnh face + spoof logs
-├── models/
-└── requirements.txt
+
+Trong ứng dụng desktop:
+
+1. Nhập địa chỉ API (mặc định `http://127.0.0.1:8000`) và mã phòng đã khai báo cho lớp.
+2. Trên web, giảng viên mở buổi điểm danh cho đúng lớp và mã phòng.
+3. Bấm **Đồng bộ session** trên desktop; khi đồng bộ thành công, bấm **Bắt đầu camera**.
+
+Nếu desktop chạy trên máy khác, nhập địa chỉ máy chủ có thể truy cập từ máy đó, ví dụ `http://192.168.1.10:8000`. Máy chủ và firewall cần cho phép kết nối tới cổng 8000.
+
+## Bắt đầu sử dụng
+
+Tài khoản mặc định khi database chưa có tài khoản admin:
+
+```text
+Tên đăng nhập: admin
+Mật khẩu:      admin123
+```
+
+Ứng dụng chưa có chức năng tự đăng ký tài khoản. Admin đăng nhập và tạo tài khoản cho giảng viên, sinh viên trong mục **Người dùng**. Sau đó:
+
+1. **Admin:** tạo học phần và lớp học; gán giảng viên và điền mã phòng cho lớp.
+2. **Giảng viên:** thêm sinh viên vào lớp, chọn lớp và mã phòng để mở buổi điểm danh.
+3. **Sinh viên:** đăng nhập, gửi ảnh khuôn mặt trong mục **Cập nhật khuôn mặt**, rồi chờ admin phê duyệt.
+4. **Admin:** duyệt hoặc từ chối ảnh trong mục **Phê duyệt khuôn mặt**.
+5. **Giảng viên:** đồng bộ buổi học trên desktop để bắt đầu nhận diện. Có thể đóng buổi, xem kết quả hoặc tải báo cáo Excel từ web.
+6. Sinh viên theo dõi kết quả trong mục **Lịch sử điểm danh**.
+
+Nếu desktop nhận ra sinh viên có hồ sơ nhưng chưa thuộc lớp, giảng viên có thể duyệt yêu cầu thêm sinh viên trên web. Yêu cầu này cần được duyệt trước khi ghi danh/điểm danh.
+
+## Lưu ý
+
+- Các model YuNet, SFace và MiniFASNet được tải và kiểm tra checksum tự động khi cần; lần chạy đầu cần có kết nối Internet. Nếu thiếu model chống giả mạo hoặc model không tải/inference được, ứng dụng từ chối thao tác cần kiểm tra chống giả mạo.
+- Hãy giữ an toàn file `.env` và dữ liệu trong database/thư mục `uploads/`; chúng có thể chứa thông tin người dùng và ảnh khuôn mặt.
+- Tài khoản admin mặc định và cấu hình hiện tại chỉ phù hợp chạy thử trên môi trường tin cậy. Không triển khai máy chủ công khai trước khi thay đổi thông tin bảo mật và cấu hình triển khai phù hợp.
+
+## Cấu trúc chính
+
+```text
+backend/                  API FastAPI và xử lý dữ liệu
+desktop/                  Ứng dụng desktop, camera và AI chạy tại máy
+web/index.html            Giao diện web
+models/                   Model AI (được tải tự động khi cần)
+uploads/                  Ảnh khuôn mặt và ảnh log (tạo khi chạy)
+requirements.txt          Thư viện Python
+.env.example              Mẫu cấu hình database
 ```

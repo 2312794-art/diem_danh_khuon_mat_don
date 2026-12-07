@@ -12,7 +12,8 @@ import threading
 import time
 import tkinter as tk
 from tkinter import ttk
-from datetime import datetime
+from datetime import datetime, timezone
+from math import ceil
 from pathlib import Path
 from collections import deque
 
@@ -65,6 +66,9 @@ class FaceAttendanceApp:
         self.cap = None
         self.running = False
         self.session_id = None
+        self.session_start_time = None
+        self.late_after_seconds = 15 * 60
+        self.countdown_after_id = None
         self.room = None
         self.class_name = ""
         self.gallery = []  # [(id, name, emb np)]
@@ -181,8 +185,19 @@ class FaceAttendanceApp:
         info_card = tk.Frame(top_row, bg="#FFFFFF",
                              highlightthickness=1, highlightbackground="#E7E4F0")
         info_card.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
+        countdown_card = tk.Frame(info_card, bg="#F8F7FC", highlightthickness=1,
+                                  highlightbackground="#E7E4F0")
+        countdown_card.pack(fill="x", padx=16, pady=(14, 8))
+        tk.Label(countdown_card, text="HẠN ĐIỂM DANH",
+                 fg="#77718E", bg="#F8F7FC",
+                 font=("Segoe UI", 9, "bold")).pack(pady=(7, 0))
+        self.attendance_countdown_label = tk.Label(
+            countdown_card, text="Chưa đồng bộ buổi học", fg="#667085",
+            bg="#F8F7FC", font=("Segoe UI", 16, "bold"),
+        )
+        self.attendance_countdown_label.pack(pady=(0, 7))
         tk.Label(info_card, text="Thông tin sinh viên", fg="#5184B8", bg="#FFFFFF",
-                 font=("Segoe UI", 11, "bold"), anchor="w").pack(fill="x", padx=16, pady=(14, 12))
+                 font=("Segoe UI", 11, "bold"), anchor="w").pack(fill="x", padx=16, pady=(8, 12))
         self.student_name_label = tk.Label(info_card, text="Chưa nhận diện", fg="#28364A",
                                            bg="#FFFFFF", font=("Segoe UI", 17, "bold"), anchor="w")
         self.student_name_label.pack(fill="x", padx=16, pady=(4, 8))
@@ -304,6 +319,52 @@ class FaceAttendanceApp:
                 self.root.after(0, lambda: self.status_label.configure(text=text))
         except Exception:
             pass
+
+    @staticmethod
+    def _parse_session_start_time(value):
+        if not isinstance(value, str) or not value.strip():
+            return None
+        try:
+            start_time = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if start_time.tzinfo is None:
+            start_time = start_time.replace(tzinfo=timezone.utc)
+        return start_time.astimezone(timezone.utc)
+
+    def _start_attendance_countdown(self, start_time, late_after_seconds):
+        if self.countdown_after_id is not None:
+            self.root.after_cancel(self.countdown_after_id)
+            self.countdown_after_id = None
+
+        self.session_start_time = self._parse_session_start_time(start_time)
+        self.late_after_seconds = int(late_after_seconds or 15 * 60)
+        if self.session_start_time is None:
+            self.attendance_countdown_label.configure(
+                text="Không có thời điểm mở buổi", fg="#B54708"
+            )
+            self.log("Không nhận được thời điểm mở buổi; không thể hiển thị đếm ngược đi trễ.")
+            return
+        self._update_attendance_countdown()
+
+    def _update_attendance_countdown(self):
+        self.countdown_after_id = None
+        if self.session_start_time is None:
+            return
+
+        elapsed = max(
+            0.0, (datetime.now(timezone.utc) - self.session_start_time).total_seconds()
+        )
+        if elapsed <= self.late_after_seconds:
+            remaining = ceil(self.late_after_seconds - elapsed)
+            text = f"Còn {remaining // 60:02d}:{remaining % 60:02d}"
+            color = "#318A67"
+        else:
+            late = int(elapsed - self.late_after_seconds)
+            text = f"ĐÃ TRỄ {late // 60:02d}:{late % 60:02d}"
+            color = "#B42318"
+        self.attendance_countdown_label.configure(text=text, fg=color)
+        self.countdown_after_id = self.root.after(1000, self._update_attendance_countdown)
 
     def _show_student_result(self, result: EdgeResult):
         """Update the student card and keep one attendance row per student."""
@@ -540,6 +601,26 @@ class FaceAttendanceApp:
             pass
         return API_BASE
 
+    @staticmethod
+    def _load_camera_status_font():
+        from PIL import ImageFont
+
+        windows_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+        font_paths = (
+            windows_fonts / "segoeui.ttf",
+            windows_fonts / "arial.ttf",
+            windows_fonts / "tahoma.ttf",
+            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+            Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
+        )
+        for font_path in font_paths:
+            if font_path.is_file():
+                try:
+                    return ImageFont.truetype(str(font_path), 20)
+                except OSError:
+                    continue
+        raise OSError("Không tìm thấy font Unicode để hiển thị tiếng Việt trên camera")
+
     def connect_session(self):
         room = self.room_entry.get().strip()
         if not room:
@@ -576,6 +657,9 @@ class FaceAttendanceApp:
             self.session_id = data["session_id"]
             self.room = room
             self.class_name = data.get("class_name", "")
+            self._start_attendance_countdown(
+                data.get("start_time"), data.get("late_after_seconds")
+            )
             # Thu thập mọi mẫu embedding (mỗi SV có thể nhiều ảnh)
             raw_samples = []
             sample_source_ids = {}
@@ -725,6 +809,13 @@ class FaceAttendanceApp:
         if self.cap is None:
             self.log("Không mở được camera. Kiểm tra quyền truy cập, ứng dụng khác đang dùng camera và thiết bị camera.")
             return
+        try:
+            self.camera_status_font = self._load_camera_status_font()
+        except (ImportError, OSError) as exc:
+            self.cap.release()
+            self.cap = None
+            self.log(f"Không tải được font Unicode cho camera: {exc}")
+            return
         self.running = True
         self.start_btn.configure(text="Dừng camera")
         self.log("Camera ON — AI chạy local (không gửi frame lên server)")
@@ -732,7 +823,7 @@ class FaceAttendanceApp:
 
     def _capture_loop(self):
         """Luồng hiển thị ≥25 FPS; AI xử lý subsample frames."""
-        from PIL import Image, ImageTk
+        from PIL import Image, ImageDraw, ImageTk
         cap = self.cap
 
         while self.running and cap is not None:
@@ -771,24 +862,20 @@ class FaceAttendanceApp:
             # Banner trạng thái trên toàn khung hình
             h, w = display.shape[:2]
             if res is None:
-                status = "Dang quet..."
+                status = "Đang quét..."
                 color = (200, 200, 200)
             elif res.is_spoof:
-                status = "TU CHOI - Gia mao"
+                status = "TỪ CHỐI - Giả mạo"
                 color = (0, 0, 255)
             elif res.ok:
-                status = f"DIEM DANH OK: {res.full_name or ''}"
+                status = f"ĐIỂM DANH OK: {res.full_name or ''}"
                 color = (0, 220, 0)
             else:
-                status = res.message[:50] if res.message else "Khong khop"
+                status = res.message[:50] if res.message else "Không khớp"
                 color = (0, 165, 255)
 
             # Thanh trạng thái phía trên
             cv2.rectangle(display, (0, 0), (w, 36), (30, 30, 30), -1)
-            cv2.putText(
-                display, status, (10, 25),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2, cv2.LINE_AA,
-            )
 
             # Vẽ bbox nếu có
             if res and res.bbox:
@@ -813,6 +900,10 @@ class FaceAttendanceApp:
 
             rgb = cv2.cvtColor(display, cv2.COLOR_BGR2RGB)
             img = Image.fromarray(rgb)
+            ImageDraw.Draw(img).text(
+                (10, 5), status, font=self.camera_status_font,
+                fill=tuple(reversed(color)),
+            )
             try:
                 self.root.after(0, self._show_frame, img, ImageTk)
             except Exception:

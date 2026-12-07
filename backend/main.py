@@ -29,6 +29,7 @@ import numpy as np
 # still reviews every request before the student is enrolled.
 DESKTOP_LOOKUP_THRESHOLD = 0.28
 DESKTOP_LOOKUP_MARGIN = 0.06
+ATTENDANCE_LATE_AFTER_SECONDS = 15 * 60
 
 app = FastAPI(
     title="Face Attendance System API",
@@ -237,7 +238,19 @@ def update_course(
     course = db.query(Course).filter(Course.id == course_id).first()
     if not course:
         raise HTTPException(404, "Không tìm thấy học phần")
-    for k, v in data.model_dump(exclude_unset=True).items():
+    updates = data.model_dump(exclude_unset=True)
+    field_labels = {"code": "Mã học phần", "name": "Tên học phần", "credits": "Số tín chỉ"}
+    for field, label in field_labels.items():
+        if field in updates and updates[field] is None:
+            raise HTTPException(400, f"{label} không được để trống")
+    if "code" in updates:
+        if not updates["code"]:
+            raise HTTPException(400, "Mã học phần không được để trống")
+        if db.query(Course).filter(
+            Course.code == updates["code"], Course.id != course_id
+        ).first():
+            raise HTTPException(400, "Mã học phần đã tồn tại")
+    for k, v in updates.items():
         setattr(course, k, v)
     db.commit()
     db.refresh(course)
@@ -299,7 +312,13 @@ def update_class(
         raise HTTPException(404)
     if current_user.role == UserRole.LECTURER and cls.lecturer_id != current_user.id:
         raise HTTPException(403)
-    for k, v in data.model_dump(exclude_unset=True).items():
+    updates = data.model_dump(exclude_unset=True)
+    if "course_id" in updates:
+        if updates["course_id"] is None or not db.query(Course).filter(
+            Course.id == updates["course_id"]
+        ).first():
+            raise HTTPException(400, "Học phần không tồn tại")
+    for k, v in updates.items():
         setattr(cls, k, v)
     db.commit()
     db.refresh(cls)
@@ -954,6 +973,8 @@ def get_open_session_by_room(room: str, db: Session = Depends(get_db)):
         "class_id": session.class_id,
         "class_name": cls.name,
         "room": session.room,
+        "start_time": session.start_time,
+        "late_after_seconds": ATTENDANCE_LATE_AFTER_SECONDS,
         "enrolled_count": len(enrollments),
         "approved_face_count": approved_face_count,
         "students": students,
@@ -1043,7 +1064,7 @@ async def desktop_checkin(
     now = datetime.now(timezone.utc)
     # Simple late rule: > 15 min after start
     status = AttendanceStatus.PRESENT
-    if session.start_time and (now - session.start_time).total_seconds() > 15 * 60:
+    if session.start_time and (now - session.start_time).total_seconds() > ATTENDANCE_LATE_AFTER_SECONDS:
         status = AttendanceStatus.LATE
 
     if rec:
@@ -1289,7 +1310,7 @@ def review_enrollment_request(
             # Session timestamps are written in UTC, so normalize before subtraction.
             if session_start and session_start.tzinfo is None:
                 session_start = session_start.replace(tzinfo=timezone.utc)
-            if session_start and (now - session_start).total_seconds() > 15 * 60:
+            if session_start and (now - session_start).total_seconds() > ATTENDANCE_LATE_AFTER_SECONDS:
                 attendance_status = AttendanceStatus.LATE
             if record is None:
                 db.add(AttendanceRecord(
@@ -1324,7 +1345,7 @@ def desktop_result(data: schemas.DesktopResult, db: Session = Depends(get_db)):
 
     now = datetime.now(timezone.utc)
     status = AttendanceStatus.PRESENT
-    if session.start_time and (now - session.start_time).total_seconds() > 15 * 60:
+    if session.start_time and (now - session.start_time).total_seconds() > ATTENDANCE_LATE_AFTER_SECONDS:
         status = AttendanceStatus.LATE
 
     rec = db.query(AttendanceRecord).filter(
