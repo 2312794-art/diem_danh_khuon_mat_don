@@ -601,6 +601,26 @@ class FaceAttendanceApp:
             pass
         return API_BASE
 
+    @staticmethod
+    def _load_camera_status_font():
+        from PIL import ImageFont
+
+        windows_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+        font_paths = (
+            windows_fonts / "segoeui.ttf",
+            windows_fonts / "arial.ttf",
+            windows_fonts / "tahoma.ttf",
+            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+            Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
+        )
+        for font_path in font_paths:
+            if font_path.is_file():
+                try:
+                    return ImageFont.truetype(str(font_path), 20)
+                except OSError:
+                    continue
+        raise OSError("Không tìm thấy font Unicode để hiển thị tiếng Việt trên camera")
+
     def connect_session(self):
         room = self.room_entry.get().strip()
         if not room:
@@ -789,6 +809,13 @@ class FaceAttendanceApp:
         if self.cap is None:
             self.log("Không mở được camera. Kiểm tra quyền truy cập, ứng dụng khác đang dùng camera và thiết bị camera.")
             return
+        try:
+            self.camera_status_font = self._load_camera_status_font()
+        except (ImportError, OSError) as exc:
+            self.cap.release()
+            self.cap = None
+            self.log(f"Không tải được font Unicode cho camera: {exc}")
+            return
         self.running = True
         self.start_btn.configure(text="Dừng camera")
         self.log("Camera ON — AI chạy local (không gửi frame lên server)")
@@ -796,7 +823,7 @@ class FaceAttendanceApp:
 
     def _capture_loop(self):
         """Luồng hiển thị ≥25 FPS; AI xử lý subsample frames."""
-        from PIL import Image, ImageTk
+        from PIL import Image, ImageDraw, ImageTk
         cap = self.cap
 
         while self.running and cap is not None:
@@ -835,24 +862,20 @@ class FaceAttendanceApp:
             # Banner trạng thái trên toàn khung hình
             h, w = display.shape[:2]
             if res is None:
-                status = "Dang quet..."
+                status = "Đang quét..."
                 color = (200, 200, 200)
             elif res.is_spoof:
-                status = "TU CHOI - Gia mao"
+                status = "TỪ CHỐI - Giả mạo"
                 color = (0, 0, 255)
             elif res.ok:
-                status = f"DIEM DANH OK: {res.full_name or ''}"
+                status = f"ĐIỂM DANH OK: {res.full_name or ''}"
                 color = (0, 220, 0)
             else:
-                status = res.message[:50] if res.message else "Khong khop"
+                status = res.message[:50] if res.message else "Không khớp"
                 color = (0, 165, 255)
 
             # Thanh trạng thái phía trên
             cv2.rectangle(display, (0, 0), (w, 36), (30, 30, 30), -1)
-            cv2.putText(
-                display, status, (10, 25),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2, cv2.LINE_AA,
-            )
 
             # Vẽ bbox nếu có
             if res and res.bbox:
@@ -877,6 +900,10 @@ class FaceAttendanceApp:
 
             rgb = cv2.cvtColor(display, cv2.COLOR_BGR2RGB)
             img = Image.fromarray(rgb)
+            ImageDraw.Draw(img).text(
+                (10, 5), status, font=self.camera_status_font,
+                fill=tuple(reversed(color)),
+            )
             try:
                 self.root.after(0, self._show_frame, img, ImageTk)
             except Exception:

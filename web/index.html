@@ -1566,7 +1566,16 @@
           const cls = classes.find(c => c.id === s.class_id);
           return `<tr class="border-b">
           <td class="py-2">${s.id}</td><td>${cls ? cls.name : s.class_id}</td><td>${s.room||''}</td>
-          <td>${s.session_date}</td>
+          <td>${s.session_date ? new Date(s.session_date).toLocaleString('vi-VN', {
+            timeZone: 'Asia/Ho_Chi_Minh',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false,
+          }) : '—'}</td>
           <td>${s.is_open ? '<span class="text-green-600">Đang mở</span>' : 'Đã đóng'}</td>
           <td>${s.is_open ? `<button onclick="closeSession(${s.id})" class="text-red-600 text-xs">Đóng</button>` : ''}
             <button onclick="viewRecords(${s.id})" class="text-indigo-600 text-xs ml-2">Xem / Excel</button></td>
