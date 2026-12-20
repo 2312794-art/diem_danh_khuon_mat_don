@@ -36,8 +36,7 @@
     .brand-mark {
       width: 30px; height: 30px; border-radius: 10px;
       display: inline-grid; place-items: center;
-      color: #fff; background: linear-gradient(145deg, #8e83f4, #6d5de4);
-      box-shadow: 0 7px 15px rgba(119,103,232,.25);
+      color: #fff; background: var(--lavender);
       position: relative;
       font-size: 0;
       flex: 0 0 auto;
@@ -64,6 +63,33 @@
       font-weight: 700 !important;
       box-shadow: inset 3px 0 0 var(--lavender);
     }
+    #app-view:not(.hidden) {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+    }
+    #app-view > nav { flex: 0 0 auto; }
+    .app-layout {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+    #sidebar {
+      flex: 0 0 15rem;
+      height: 100%;
+      min-height: 0;
+      overflow-y: hidden;
+    }
+    #main-content {
+      min-width: 0;
+      min-height: 0;
+      height: 100%;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
     #main-content h2 { color: var(--ink); letter-spacing: -.02em; }
     #main-content input, #main-content select, #main-content textarea,
     #user-form input, #user-form select {
@@ -83,8 +109,7 @@
     .btn-primary:hover { background: var(--lavender-dark) !important; transform: translateY(-1px); }
     .dashboard-hero {
       border-radius: 14px; padding: 1.35rem 1.5rem; color: #fff;
-      background: linear-gradient(120deg, #7565e5, #9b8ff1);
-      box-shadow: 0 4px 12px rgba(119,103,232,.12);
+      background: var(--lavender-dark);
     }
     .stat-card { min-height: 108px; }
     .section-label { font-size: .75rem; font-weight: 700; color: #9994af; letter-spacing: .08em; text-transform: uppercase; }
@@ -179,7 +204,7 @@
       justify-content: center;
       text-align: center;
       color: #fff;
-      background: linear-gradient(150deg, #7969e9 0%, #6050d0 100%);
+      background: var(--lavender-dark);
     }
     .login-promo-content { max-width: 34rem; }
     .login-promo-eyebrow {
@@ -208,10 +233,25 @@
     }
     video, canvas { max-width: 100%; border-radius: 0.75rem; }
     @media (max-width: 768px) {
-      #app-view > div { display: block; }
-      #sidebar { min-height: auto; width: 100%; display: flex; overflow-x: auto; gap: .35rem; }
+      #app-view > .app-layout { flex-direction: column; }
+      #sidebar {
+        flex: 0 0 auto;
+        height: auto;
+        max-height: 72px;
+        min-height: 0;
+        width: 100%;
+        display: flex;
+        overflow-x: auto;
+        overflow-y: hidden;
+        gap: .35rem;
+      }
       #sidebar button { min-width: max-content; }
-      #main-content { padding: 1rem; }
+      #main-content {
+        flex: 1;
+        height: auto;
+        width: 100%;
+        padding: 1rem;
+      }
     }
   </style>
 </head>
@@ -229,12 +269,12 @@
           <p class="login-description text-slate-400">Đăng nhập để quản lý điểm danh thông minh</p>
           <form id="login-form" class="space-y-5">
             <div>
-              <label class="login-field-label block font-semibold text-slate-500">Tên đăng nhập</label>
+                <label for="username" class="login-field-label block font-semibold text-slate-500">Tên đăng nhập</label>
               <input type="text" id="username" class="login-input w-full border" placeholder="Nhập tên đăng nhập" required />
             </div>
             <div>
               <div class="flex justify-between items-center login-field-label">
-                <label class="font-semibold text-slate-500">Mật khẩu</label>
+                <label for="password" class="font-semibold text-slate-500">Mật khẩu</label>
                 <span class="text-sm text-[#7767e8]">Bảo mật</span>
               </div>
               <div class="relative">
@@ -275,7 +315,7 @@
         <button onclick="logout()" class="bg-[#f1efff] text-[#6b5fca] px-3 py-2 rounded-lg hover:bg-[#e7e3ff] text-sm font-semibold">Đăng xuất</button>
       </div>
     </nav>
-    <div class="flex pastel-shell">
+    <div class="app-layout pastel-shell">
       <aside class="w-60 bg-white/70 min-h-[calc(100vh-73px)] border-r border-[#ebe8f8] p-4 space-y-1" id="sidebar"></aside>
       <main class="flex-1 p-6 lg:p-8 max-w-[1500px]" id="main-content"></main>
     </div>
@@ -355,6 +395,33 @@
     let adminClassCatalog = [];
     let adminLecturerCatalog = [];
     let attendanceExportFileNames = new Map();
+    const routeHandlers = {};
+
+    function routeForHash() {
+      return decodeURIComponent(location.hash.replace(/^#\/?/, ''));
+    }
+
+    function navigateTo(route) {
+      const target = `#/${route}`;
+      if (location.hash === target) renderCurrentRoute();
+      else location.hash = target;
+    }
+
+    function renderCurrentRoute() {
+      if (document.getElementById('app-view').classList.contains('hidden')) return;
+      const route = routeForHash();
+      const handler = routeHandlers[route];
+      if (!handler) return;
+      document.querySelectorAll('#sidebar a').forEach(link => {
+        const active = link.dataset.route === route;
+        link.classList.toggle('active', active);
+        if (active) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+      });
+      handler();
+    }
+
+    window.addEventListener('hashchange', renderCurrentRoute);
 
     // Camera state (student face upload)
     let cameraStream = null;
@@ -435,12 +502,15 @@
       document.getElementById('app-view').classList.remove('hidden');
       document.getElementById('user-info').textContent = `${user.full_name} (${user.role})`;
       buildSidebar();
-      if (user.role === 'admin') renderDashboard();
+      if (user.role === 'admin') routeHandlers.dashboard = renderDashboard;
       else if (user.role === 'lecturer') {
-        renderLecturerDashboard();
+        routeHandlers.dashboard = renderLecturerDashboard;
         startEnrollmentRequestPolling();
       }
-      else renderStudentDashboard();
+      else routeHandlers.dashboard = renderStudentDashboard;
+      const requestedRoute = routeForHash();
+      if (routeHandlers[requestedRoute]) renderCurrentRoute();
+      else navigateTo('dashboard');
     }
 
     function buildSidebar() {
@@ -448,32 +518,34 @@
       let items = [];
       if (user.role === 'admin') {
         items = [
-          ['Dashboard', renderDashboard],
-          ['Người dùng', renderUsers],
-          ['Học phần', renderCourses],
-          ['Lớp học', renderClasses],
-          ['Phê duyệt khuôn mặt', renderFaceReview],
-          ['Log giả mạo', renderSpoofLogs],
+          ['dashboard', 'Dashboard', renderDashboard],
+          ['users', 'Người dùng', renderUsers],
+          ['courses', 'Học phần', renderCourses],
+          ['classes', 'Lớp học', renderClasses],
+          ['face-review', 'Phê duyệt khuôn mặt', renderFaceReview],
+          ['spoof-logs', 'Log giả mạo', renderSpoofLogs],
         ];
       } else if (user.role === 'lecturer') {
         items = [
-          ['Dashboard', renderLecturerDashboard],
-          ['Lớp của tôi', renderMyClasses],
-          ['Điểm danh', renderAttendance],
-          ['Yêu cầu thêm SV', renderEnrollmentRequests],
+          ['dashboard', 'Dashboard', renderLecturerDashboard],
+          ['my-classes', 'Lớp của tôi', renderMyClasses],
+          ['attendance', 'Điểm danh', renderAttendance],
+          ['enrollment-requests', 'Yêu cầu thêm SV', renderEnrollmentRequests],
         ];
       } else {
         items = [
-          ['Dashboard', renderStudentDashboard],
-          ['Cập nhật khuôn mặt', renderFaceUpload],
-          ['Lịch sử điểm danh', renderMyAttendance],
+          ['dashboard', 'Dashboard', renderStudentDashboard],
+          ['face-upload', 'Cập nhật khuôn mặt', renderFaceUpload],
+          ['my-attendance', 'Lịch sử điểm danh', renderMyAttendance],
         ];
       }
-      s.innerHTML = '<div class="sidebar-heading">Chức năng</div>' + items.map(([label, fn], i) => {
-        const badge = label === 'Yêu cầu thêm SV'
+      Object.keys(routeHandlers).forEach(route => delete routeHandlers[route]);
+      s.innerHTML = '<div class="sidebar-heading">Chức năng</div>' + items.map(([route, label, fn]) => {
+        routeHandlers[route] = fn;
+        const badge = route === 'enrollment-requests'
           ? '<span id="enrollment-request-badge" class="hidden ml-auto rounded-full bg-rose-500 text-white text-xs px-2 py-0.5">0</span>'
           : '';
-        return `<button class="sidebar-link w-full text-left px-3 py-2 ${i===0?'active':''} flex items-center gap-2" onclick="document.querySelectorAll('#sidebar button').forEach(b=>b.classList.remove('active'));this.classList.add('active');(${fn.name})()"><span>${label}</span>${badge}</button>`;
+        return `<a href="#/${route}" data-route="${route}" onclick="document.querySelectorAll('#sidebar a').forEach(link=>{link.classList.remove('active');link.removeAttribute('aria-current')});this.classList.add('active');this.setAttribute('aria-current','page')" class="sidebar-link w-full text-left px-3 py-2 flex items-center gap-2"><span>${label}</span>${badge}</a>`;
       }).join('');
     }
 
@@ -497,18 +569,23 @@
               <button onclick="renderClasses()" class="action-card text-left p-3 rounded-lg bg-[#fff5ee] hover:bg-[#ffede0]" style="border-left-color:#e89a62"><div class="text-sm font-semibold">Lớp học</div><div class="text-xs text-slate-400 mt-1">Tổ chức lớp học</div></button>
             </div>
           </div>
-          <div class="card">
-            <div class="flex items-center justify-between mb-4"><h3 class="font-bold">Trạng thái hệ thống</h3><span class="text-xs text-emerald-500 font-semibold">Đang hoạt động</span></div>
-            <div class="space-y-3 text-sm">
-              <div class="flex justify-between p-3 rounded-xl bg-[#f8f7fc]"><span class="text-slate-500">Nhận diện khuôn mặt</span><span class="font-semibold text-[#7767e8]">Sẵn sàng</span></div>
-              <div class="flex justify-between p-3 rounded-xl bg-[#f8f7fc]"><span class="text-slate-500">Đồng bộ phòng học</span><span class="font-semibold text-emerald-500">Đã kết nối</span></div>
-            </div>
-          </div>
+          <section class="card" aria-labelledby="admin-health-heading">
+            <div class="flex items-center justify-between mb-4"><h3 id="admin-health-heading" class="font-bold">Trạng thái hệ thống</h3><span id="health-api" class="font-semibold">Đang kiểm tra...</span></div>
+            <dl class="space-y-2 text-sm">
+              <div class="flex justify-between gap-3"><dt class="text-slate-500">Cơ sở dữ liệu</dt><dd id="health-database">Đang kiểm tra...</dd></div>
+              <div class="flex justify-between gap-3"><dt class="text-slate-500">Nhận diện khuôn mặt</dt><dd id="health-recognition">Đang kiểm tra...</dd></div>
+              <div class="flex justify-between gap-3"><dt class="text-slate-500">Chống giả mạo</dt><dd id="health-antispoof">Đang kiểm tra...</dd></div>
+              <div class="flex justify-between gap-3"><dt class="text-slate-500">Máy desktop</dt><dd id="health-desktop" class="font-semibold text-slate-600">Đang kiểm tra...</dd></div>
+              <div class="flex justify-between gap-3"><dt class="text-slate-500">Camera desktop</dt><dd id="health-desktop-camera" class="font-semibold text-slate-600">Đang kiểm tra...</dd></div>
+            </dl>
+            <p id="health-desktop-stations" class="mt-3 text-xs text-slate-500"></p>
+          </section>
         </div>`;
+      loadAdminHealth();
       try {
-        const users = await api('/api/users');
-        const courses = await api('/api/courses');
-        const classes = await api('/api/classes');
+        const [users, courses, classes] = await Promise.all([
+          api('/api/users'), api('/api/courses'), api('/api/classes'),
+        ]);
         document.getElementById('stats').innerHTML = `
           <div class="card stat-card"><div class="section-label mb-2">Người dùng</div><div class="text-3xl font-bold text-[#50449e]">${users.length}</div><div class="text-sm text-slate-400 mt-1">Tài khoản trong hệ thống</div></div>
           <div class="card stat-card"><div class="section-label mb-2">Học phần</div><div class="text-3xl font-bold text-[#b87543]">${courses.length}</div><div class="text-sm text-slate-400 mt-1">Học phần đã tạo</div></div>
@@ -516,20 +593,53 @@
       } catch (e) { alert(e.message); }
     }
 
+    async function loadAdminHealth() {
+      const setStatus = (id, label, tone) => {
+        const element = document.getElementById(id);
+        if (!element) return;
+        element.textContent = label;
+        element.className = tone === 'good' ? 'font-semibold text-emerald-700'
+          : tone === 'bad' ? 'font-semibold text-red-700' : 'font-semibold text-slate-600';
+      };
+      try {
+        const health = await api('/api/health');
+        setStatus('health-api', health.status === 'healthy' ? 'Hoạt động' : 'Không đầy đủ', health.status === 'healthy' ? 'good' : 'unknown');
+        setStatus('health-database', health.database === 'connected' ? 'Đã kết nối' : 'Không xác định', health.database === 'connected' ? 'good' : 'unknown');
+        setStatus('health-recognition', health.face_recognition === 'ready' ? 'Sẵn sàng' : 'Không khả dụng', health.face_recognition === 'ready' ? 'good' : 'bad');
+        setStatus('health-antispoof', health.anti_spoof === 'ready' ? 'Sẵn sàng' : 'Không khả dụng', health.anti_spoof === 'ready' ? 'good' : 'bad');
+        const desktop = health.desktop || {};
+        const desktopLabels = { online: 'Online', offline: 'Offline', unknown: 'Không xác định' };
+        const cameraLabels = { running: 'Đang chạy', stopped: 'Đã dừng', unavailable: 'Không khả dụng', unknown: 'Không xác định' };
+        setStatus('health-desktop', `${desktopLabels[desktop.status] || 'Không xác định'}${desktop.status === 'online' ? ` (${desktop.online_count || 0})` : ''}`, desktop.status === 'online' ? 'good' : desktop.status === 'offline' ? 'bad' : 'unknown');
+        setStatus('health-desktop-camera', cameraLabels[desktop.camera_status] || 'Không xác định', desktop.camera_status === 'running' ? 'good' : desktop.camera_status === 'unavailable' ? 'bad' : 'unknown');
+        const stations = document.getElementById('health-desktop-stations');
+        if (stations) stations.textContent = (desktop.stations || []).map(station => `${station.station_id}: ${desktopLabels[station.status] || 'Không xác định'}, ${cameraLabels[station.camera_status] || 'Không xác định'}`).join(' · ');
+      } catch (error) {
+        setStatus('health-api', 'Offline', 'bad');
+        setStatus('health-database', 'Không xác định', 'unknown');
+        setStatus('health-recognition', 'Không xác định', 'unknown');
+        setStatus('health-antispoof', 'Không xác định', 'unknown');
+        setStatus('health-desktop', 'Không xác định', 'unknown');
+        setStatus('health-desktop-camera', 'Không xác định', 'unknown');
+        const stations = document.getElementById('health-desktop-stations');
+        if (stations) stations.textContent = '';
+      }
+    }
+
     async function renderUsers() {
       const main = document.getElementById('main-content');
       main.innerHTML = `<h2 class="text-xl font-bold mb-4">Quản lý người dùng</h2>
         <button onclick="showCreateUser()" class="mb-4 bg-indigo-600 text-white px-4 py-2 rounded">Thêm người dùng</button>
-        <button onclick="showCreateUser()" class="mb-4 bg-indigo-600 text-white px-4 py-2 rounded">+ Thêm người dùng</button>
         <div class="card mb-4 grid grid-cols-1 md:grid-cols-3 gap-3">
+          <label for="user-search" class="sr-only">Tìm người dùng theo username, họ tên, email hoặc MSSV</label>
           <input id="user-search" type="search" placeholder="Tìm username, họ tên, email, MSSV..." class="border rounded px-3 py-2" />
-          <select id="user-role-filter" class="border rounded px-3 py-2">
+          <label for="user-role-filter" class="sr-only">Lọc theo vai trò</label><select id="user-role-filter" class="border rounded px-3 py-2">
             <option value="">Tất cả vai trò</option>
             <option value="admin">Admin</option>
             <option value="lecturer">Giảng viên</option>
             <option value="student">Sinh viên</option>
           </select>
-          <select id="user-status-filter" class="border rounded px-3 py-2">
+          <label for="user-status-filter" class="sr-only">Lọc theo trạng thái người dùng</label><select id="user-status-filter" class="border rounded px-3 py-2">
             <option value="">Tất cả trạng thái</option>
             <option value="active">Hoạt động</option>
             <option value="inactive">Đã ẩn</option>
@@ -606,7 +716,7 @@
 
         content.innerHTML = faces.map(f => `
           <div class="border rounded-lg p-2 bg-gray-50 flex flex-col items-center gap-2">
-            <img src="${faceImgUrl(f.image_path)}" class="w-full h-36 object-cover rounded bg-gray-200 border"
+            <img src="${faceImgUrl(f.image_path)}" alt="Ảnh khuôn mặt của ${escapeHtml(userName)}, trạng thái ${escapeHtml(f.status)}" class="w-full h-36 object-cover rounded bg-gray-200 border"
                  onerror="this.onerror=null;this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2296%22 height=%2296%22><rect fill=%22%23e5e7eb%22 width=%2296%22 height=%2296%22/><text x=%2250%25%22 y=%2250%25%22 dominant-baseline=%22middle%22 text-anchor=%22middle%22 fill=%22%239ca3af%22 font-size=%2212%22>No image</text></svg>'" />
             <div class="text-xs flex items-center justify-between w-full px-1">
               <span class="text-gray-500">#${f.id}</span>
@@ -640,22 +750,22 @@
       document.getElementById('user-form').innerHTML = `
         <h3 class="font-semibold mb-3">Thêm người dùng</h3>
         <div class="grid grid-cols-2 gap-3">
-          <input id="nu-username" placeholder="Username" class="border rounded px-3 py-2" />
-          <input id="nu-email" placeholder="Email" class="border rounded px-3 py-2" />
-          <input id="nu-fullname" placeholder="Họ tên" class="border rounded px-3 py-2" />
-          <div class="relative min-w-0">
-            <input id="nu-password" type="password" placeholder="Mật khẩu" class="w-full border rounded px-3 py-2 pr-10" />
-            <button type="button" onclick="togglePasswordVisibility('nu-password', this)" aria-label="Hiện mật khẩu" aria-pressed="false" title="Hiện mật khẩu" class="absolute inset-y-0 right-0 flex items-center px-3 text-slate-500 hover:text-indigo-600">
+          <label for="nu-username" class="text-sm text-slate-600">Tên đăng nhập<input id="nu-username" autocomplete="username" placeholder="Username" class="mt-1 w-full border rounded px-3 py-2" /></label>
+          <label for="nu-email" class="text-sm text-slate-600">Email<input id="nu-email" type="email" autocomplete="email" placeholder="Email" class="mt-1 w-full border rounded px-3 py-2" /></label>
+          <label for="nu-fullname" class="text-sm text-slate-600">Họ tên<input id="nu-fullname" autocomplete="name" placeholder="Họ tên" class="mt-1 w-full border rounded px-3 py-2" /></label>
+          <div class="relative min-w-0"><label for="nu-password" class="text-sm text-slate-600">Mật khẩu</label>
+            <input id="nu-password" type="password" autocomplete="new-password" placeholder="Mật khẩu" class="mt-1 w-full border rounded px-3 py-2 pr-10" />
+            <button type="button" onclick="togglePasswordVisibility('nu-password', this)" aria-label="Hiện mật khẩu" aria-pressed="false" title="Hiện mật khẩu" class="absolute bottom-0 right-0 flex items-center px-3 py-3 text-slate-500 hover:text-indigo-600">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="h-5 w-5"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
           </div>
-          <select id="nu-role" class="border rounded px-3 py-2">
+          <label for="nu-role" class="text-sm text-slate-600">Vai trò<select id="nu-role" class="mt-1 w-full border rounded px-3 py-2">
             <option value="student">Sinh viên</option>
             <option value="lecturer">Giảng viên</option>
             <option value="admin">Admin</option>
-          </select>
-          <input id="nu-studentid" placeholder="MSSV (sv)" class="border rounded px-3 py-2" />
-          <input id="nu-phone" placeholder="SĐT" class="border rounded px-3 py-2" />
+          </select></label>
+          <label for="nu-studentid" class="text-sm text-slate-600">Mã sinh viên<input id="nu-studentid" placeholder="MSSV (sv)" class="mt-1 w-full border rounded px-3 py-2" /></label>
+          <label for="nu-phone" class="text-sm text-slate-600">Số điện thoại<input id="nu-phone" type="tel" autocomplete="tel" placeholder="SĐT" class="mt-1 w-full border rounded px-3 py-2" /></label>
         </div>
         <div class="mt-3 flex gap-2">
           <button onclick="createUser()" class="bg-indigo-600 text-white px-4 py-2 rounded">Lưu</button>
@@ -668,21 +778,21 @@
       document.getElementById('user-form').innerHTML = `
         <h3 class="font-semibold mb-3">Sửa người dùng #${u.id} — ${u.username}</h3>
         <div class="grid grid-cols-2 gap-3">
-          <input id="eu-email" value="${u.email || ''}" placeholder="Email" class="border rounded px-3 py-2" />
-          <input id="eu-fullname" value="${u.full_name || ''}" placeholder="Họ tên" class="border rounded px-3 py-2" />
-          <input id="eu-studentid" value="${u.student_id || ''}" placeholder="MSSV" class="border rounded px-3 py-2" />
-          <input id="eu-phone" value="${u.phone || ''}" placeholder="SĐT" class="border rounded px-3 py-2" />
+          <label for="eu-email" class="text-sm text-slate-600">Email<input id="eu-email" type="email" autocomplete="email" value="${escapeHtml(u.email || '')}" placeholder="Email" class="mt-1 w-full border rounded px-3 py-2" /></label>
+          <label for="eu-fullname" class="text-sm text-slate-600">Họ tên<input id="eu-fullname" autocomplete="name" value="${escapeHtml(u.full_name || '')}" placeholder="Họ tên" class="mt-1 w-full border rounded px-3 py-2" /></label>
+          <label for="eu-studentid" class="text-sm text-slate-600">Mã sinh viên<input id="eu-studentid" value="${escapeHtml(u.student_id || '')}" placeholder="MSSV" class="mt-1 w-full border rounded px-3 py-2" /></label>
+          <label for="eu-phone" class="text-sm text-slate-600">Số điện thoại<input id="eu-phone" type="tel" autocomplete="tel" value="${escapeHtml(u.phone || '')}" placeholder="SĐT" class="mt-1 w-full border rounded px-3 py-2" /></label>
           <div class="relative min-w-0">
-            <input id="eu-password" type="password" placeholder="Mật khẩu mới (để trống nếu không đổi)" class="w-full border rounded px-3 py-2 pr-10" />
+            <label for="eu-password" class="sr-only">Mật khẩu mới, để trống nếu không đổi</label><input id="eu-password" type="password" autocomplete="new-password" placeholder="Mật khẩu mới (để trống nếu không đổi)" class="w-full border rounded px-3 py-2 pr-10" />
             <button type="button" onclick="togglePasswordVisibility('eu-password', this)" aria-label="Hiện mật khẩu" aria-pressed="false" title="Hiện mật khẩu" class="absolute inset-y-0 right-0 flex items-center px-3 text-slate-500 hover:text-indigo-600">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="h-5 w-5"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
           </div>
-          <select id="eu-role" class="border rounded px-3 py-2">
+          <label for="eu-role" class="text-sm text-slate-600">Vai trò<select id="eu-role" class="mt-1 w-full border rounded px-3 py-2">
             <option value="student" ${u.role==='student'?'selected':''}>Sinh viên</option>
             <option value="lecturer" ${u.role==='lecturer'?'selected':''}>Giảng viên</option>
             <option value="admin" ${u.role==='admin'?'selected':''}>Admin</option>
-          </select>
+          </select></label>
         </div>
         <div class="mt-3 flex gap-2">
           <button onclick="saveUser(${u.id})" class="bg-indigo-600 text-white px-4 py-2 rounded">Cập nhật</button>
@@ -746,16 +856,17 @@
       const main = document.getElementById('main-content');
       main.innerHTML = `<h2 class="text-xl font-bold mb-4">Quản lý học phần</h2>
         <div class="card mb-4 flex gap-2 flex-wrap">
-          <input id="c-code" placeholder="Mã HP" class="border rounded px-3 py-2" />
-          <input id="c-name" placeholder="Tên học phần" class="border rounded px-3 py-2" />
-          <input id="c-credits" type="number" value="3" class="border rounded px-3 py-2 w-20" />
-          <textarea id="c-description" rows="1" placeholder="Mô tả học phần (không bắt buộc)" class="min-w-[220px] flex-1 border rounded px-3 py-2"></textarea>
+          <label for="c-code" class="text-sm text-slate-600">Mã học phần<input id="c-code" placeholder="Mã HP" class="mt-1 border rounded px-3 py-2" /></label>
+          <label for="c-name" class="text-sm text-slate-600">Tên học phần<input id="c-name" placeholder="Tên học phần" class="mt-1 border rounded px-3 py-2" /></label>
+          <label for="c-credits" class="text-sm text-slate-600">Số tín chỉ<input id="c-credits" type="number" min="1" value="3" class="mt-1 border rounded px-3 py-2 w-20" /></label>
+          <label for="c-description" class="text-sm text-slate-600 flex-1">Mô tả học phần<textarea id="c-description" rows="1" placeholder="Không bắt buộc" class="mt-1 w-full min-w-[220px] border rounded px-3 py-2"></textarea></label>
           <button onclick="createCourse()" class="bg-indigo-600 text-white px-4 py-2 rounded">Thêm</button>
         </div>
         <div id="course-edit-form" class="hidden card mb-4"></div>
         <div class="card mb-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+          <label for="course-search" class="sr-only">Tìm học phần theo mã hoặc tên</label>
           <input id="course-search" type="search" placeholder="Tìm theo mã hoặc tên học phần..." class="border rounded px-3 py-2" />
-          <select id="course-credits-filter" class="border rounded px-3 py-2">
+          <label for="course-credits-filter" class="sr-only">Lọc theo số tín chỉ</label><select id="course-credits-filter" class="border rounded px-3 py-2">
             <option value="">Tất cả số tín chỉ</option>
           </select>
         </div>
@@ -822,16 +933,16 @@
           <span class="text-xs text-slate-500">ID: ${Number(course.id)}</span>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <label class="text-sm text-slate-600">Mã học phần
+          <label for="ec-code" class="text-sm text-slate-600">Mã học phần
             <input id="ec-code" value="${escapeHtml(course.code || '')}" class="mt-1 w-full border rounded px-3 py-2" />
           </label>
-          <label class="text-sm text-slate-600">Tên học phần
+          <label for="ec-name" class="text-sm text-slate-600">Tên học phần
             <input id="ec-name" value="${escapeHtml(course.name || '')}" class="mt-1 w-full border rounded px-3 py-2" />
           </label>
-          <label class="text-sm text-slate-600">Số tín chỉ
+          <label for="ec-credits" class="text-sm text-slate-600">Số tín chỉ
             <input id="ec-credits" type="number" min="1" value="${Number(course.credits) || 1}" class="mt-1 w-full border rounded px-3 py-2" />
           </label>
-          <label class="text-sm text-slate-600 md:col-span-2">Mô tả
+          <label for="ec-description" class="text-sm text-slate-600 md:col-span-2">Mô tả
             <textarea id="ec-description" rows="3" class="mt-1 w-full border rounded px-3 py-2">${escapeHtml(course.description || '')}</textarea>
           </label>
         </div>
@@ -883,19 +994,20 @@
       const main = document.getElementById('main-content');
       main.innerHTML = `<h2 class="text-xl font-bold mb-4">Quản lý lớp học</h2>
         <div class="card mb-4 grid grid-cols-2 md:grid-cols-5 gap-2">
-          <input id="cl-name" placeholder="Tên lớp (VD: CS101-01)" class="border rounded px-3 py-2" />
-          <select id="cl-course" class="border rounded px-3 py-2"><option value="">-- Chọn học phần --</option></select>
-          <select id="cl-lecturer" class="border rounded px-3 py-2"><option value="">-- Chọn giảng viên --</option></select>
-          <input id="cl-room" placeholder="Phòng (VD: A101)" class="border rounded px-3 py-2" />
+          <label for="cl-name" class="text-sm text-slate-600">Tên lớp<input id="cl-name" placeholder="VD: CS101-01" class="mt-1 w-full border rounded px-3 py-2" /></label>
+          <label for="cl-course" class="text-sm text-slate-600">Học phần<select id="cl-course" class="mt-1 w-full border rounded px-3 py-2"><option value="">-- Chọn học phần --</option></select></label>
+          <label for="cl-lecturer" class="text-sm text-slate-600">Giảng viên<select id="cl-lecturer" class="mt-1 w-full border rounded px-3 py-2"><option value="">-- Chọn giảng viên --</option></select></label>
+          <label for="cl-room" class="text-sm text-slate-600">Phòng học<input id="cl-room" placeholder="VD: A101" class="mt-1 w-full border rounded px-3 py-2" /></label>
           <button onclick="createClass()" class="bg-indigo-600 text-white px-4 py-2 rounded">Tạo lớp</button>
         </div>
         <div id="class-edit-form" class="hidden card mb-4"></div>
         <div class="card mb-4 grid grid-cols-1 md:grid-cols-3 gap-3">
+          <label for="class-search" class="sr-only">Tìm lớp theo tên, học phần, phòng hoặc giảng viên</label>
           <input id="class-search" type="search" placeholder="Tìm tên lớp, học phần, phòng, giảng viên..." class="border rounded px-3 py-2" />
-          <select id="class-course-filter" class="border rounded px-3 py-2">
+          <label for="class-course-filter" class="sr-only">Lọc theo học phần</label><select id="class-course-filter" class="border rounded px-3 py-2">
             <option value="">Tất cả học phần</option>
           </select>
-          <select id="class-lecturer-filter" class="border rounded px-3 py-2">
+          <label for="class-lecturer-filter" class="sr-only">Lọc theo giảng viên</label><select id="class-lecturer-filter" class="border rounded px-3 py-2">
             <option value="">Tất cả giảng viên</option>
           </select>
         </div>
@@ -1012,30 +1124,30 @@
           <span class="text-xs text-slate-500">ID: ${Number(classInfo.id)}</span>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-          <label class="text-sm text-slate-600">Tên lớp
+          <label for="ecl-name" class="text-sm text-slate-600">Tên lớp
             <input id="ecl-name" value="${escapeHtml(classInfo.name || '')}" class="mt-1 w-full border rounded px-3 py-2" />
           </label>
-          <label class="text-sm text-slate-600">Học phần
+          <label for="ecl-course" class="text-sm text-slate-600">Học phần
             <select id="ecl-course" class="mt-1 w-full border rounded px-3 py-2">${courseOptions}</select>
           </label>
-          <label class="text-sm text-slate-600">Giảng viên
+          <label for="ecl-lecturer" class="text-sm text-slate-600">Giảng viên
             <select id="ecl-lecturer" class="mt-1 w-full border rounded px-3 py-2">
               <option value="">Chưa phân công</option>${lecturerOptions}
             </select>
           </label>
-          <label class="text-sm text-slate-600">Phòng học
+          <label for="ecl-room" class="text-sm text-slate-600">Phòng học
             <input id="ecl-room" value="${escapeHtml(classInfo.room || '')}" class="mt-1 w-full border rounded px-3 py-2" />
           </label>
-          <label class="text-sm text-slate-600">Học kỳ
+          <label for="ecl-semester" class="text-sm text-slate-600">Học kỳ
             <input id="ecl-semester" value="${escapeHtml(classInfo.semester || '')}" class="mt-1 w-full border rounded px-3 py-2" />
           </label>
-          <label class="text-sm text-slate-600">Năm học
+          <label for="ecl-academic-year" class="text-sm text-slate-600">Năm học
             <input id="ecl-academic-year" value="${escapeHtml(classInfo.academic_year || '')}" class="mt-1 w-full border rounded px-3 py-2" />
           </label>
-          <label class="text-sm text-slate-600">Sĩ số tối đa
+          <label for="ecl-max-students" class="text-sm text-slate-600">Sĩ số tối đa
             <input id="ecl-max-students" type="number" min="1" value="${Number(classInfo.max_students) || 50}" class="mt-1 w-full border rounded px-3 py-2" />
           </label>
-          <label class="text-sm text-slate-600">Trạng thái
+          <label for="ecl-active" class="text-sm text-slate-600">Trạng thái
             <select id="ecl-active" class="mt-1 w-full border rounded px-3 py-2">
               <option value="true" ${classInfo.is_active ? 'selected' : ''}>Đang hoạt động</option>
               <option value="false" ${!classInfo.is_active ? 'selected' : ''}>Ngừng hoạt động</option>
@@ -1097,7 +1209,7 @@
         const src = faceImgUrl(f.image_path);
         return `
         <div class="card flex gap-4 items-center">
-          <img src="${src}" class="w-28 h-28 object-cover rounded border bg-gray-100"
+          <img src="${src}" alt="Ảnh khuôn mặt chờ duyệt của người dùng mã ${f.user_id}" class="w-28 h-28 object-cover rounded border bg-gray-100"
                onerror="this.onerror=null;this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2296%22 height=%2296%22><rect fill=%22%23e5e7eb%22 width=%2296%22 height=%2296%22/><text x=%2250%25%22 y=%2250%25%22 dominant-baseline=%22middle%22 text-anchor=%22middle%22 fill=%22%239ca3af%22 font-size=%2212%22>No image</text></svg>'" />
           <div class="flex-1">
             <div class="font-medium">User ID: ${f.user_id}${f.user ? ' — ' + f.user.full_name : ''}</div>
@@ -1124,7 +1236,7 @@
       const logs = await api('/api/spoof-logs');
       document.getElementById('spoof-list').innerHTML = logs.length ? logs.map(l => `
         <div class="card flex gap-3 text-sm">
-          <img src="${faceImgUrl(l.image_path)}" class="w-16 h-16 object-cover rounded" onerror="this.style.display='none'" />
+          <img src="${faceImgUrl(l.image_path)}" alt="Ảnh bằng chứng giả mạo tại phòng ${escapeHtml(l.room || 'không rõ')}" class="w-16 h-16 object-cover rounded" onerror="this.style.display='none'" />
           <div>
             <div>Phòng: ${l.room || '-'} | Session: ${l.session_id || '-'}</div>
             <div class="text-gray-500">${l.detected_at} — ${l.note || ''}</div>
@@ -1142,8 +1254,8 @@
           <p class="text-sm text-white/75 mt-2">Sẵn sàng bắt đầu một buổi học hiệu quả?</p></div>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div class="card stat-card"><div class="section-label mb-2">Lớp đang phụ trách</div><div id="lecturer-class-count" class="text-3xl font-bold text-[#50449e]">0</div><div class="text-sm text-slate-400 mt-1">Lớp học được phân công</div></div>
-          <div class="card stat-card"><div class="section-label mb-2">Trạng thái điểm danh</div><div class="text-xl font-bold text-[#318a67]">Sẵn sàng</div><div class="text-sm text-slate-400 mt-1">Có thể mở buổi điểm danh</div></div>
+          <div class="card stat-card"><div class="section-label mb-2">Lớp đang phụ trách</div><div id="lecturer-class-count" class="text-xl font-semibold text-slate-600" aria-live="polite">Đang tải...</div><div class="text-sm text-slate-400 mt-1">Lớp học được phân công</div></div>
+          <div class="card stat-card"><div class="section-label mb-2">Trạng thái điểm danh</div><div id="lecturer-attendance-state" class="text-xl font-semibold text-slate-600" aria-live="polite">Đang kiểm tra...</div><div class="text-sm text-slate-400 mt-1">Tình trạng truy cập chức năng điểm danh</div></div>
         </div>
         <div class="card mt-5"><h3 class="font-bold mb-2">Bắt đầu nhanh</h3><p class="text-sm text-slate-400 mb-4">Chọn một tác vụ để tiếp tục quản lý lớp học.</p>
           <div class="flex flex-wrap gap-3"><button onclick="renderMyClasses()" class="btn-primary text-white px-4 py-2">Xem lớp của tôi</button><button onclick="renderAttendance()" class="bg-[#f1efff] text-[#6b5fca] px-4 py-2">Mở điểm danh</button></div>
@@ -1152,7 +1264,16 @@
         const classes = await api('/api/classes');
         const count = document.getElementById('lecturer-class-count');
         if (count) count.textContent = classes.length;
-      } catch (e) { console.error(e); }
+        const state = document.getElementById('lecturer-attendance-state');
+        if (state) state.textContent = 'Sẵn sàng';
+      } catch (e) {
+        const count = document.getElementById('lecturer-class-count');
+        if (count) count.textContent = 'Không tải được';
+        const state = document.getElementById('lecturer-attendance-state');
+        if (state) state.textContent = 'Không xác định';
+        const card = document.getElementById('lecturer-class-count')?.closest('.card');
+        if (card) card.insertAdjacentHTML('beforeend', '<p class="mt-2 text-sm text-red-700" role="alert">Không tải được dữ liệu lớp. <button type="button" class="underline font-semibold" onclick="renderLecturerDashboard()">Thử lại</button></p>');
+      }
     }
 
     function escapeHtml(value) {
@@ -1530,13 +1651,13 @@
         <div class="card mb-4">
           <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
             <div>
-              <label class="block text-sm mb-1">Chọn lớp</label>
+              <label for="att-class" class="block text-sm mb-1">Chọn lớp</label>
               <select id="att-class" class="border rounded px-3 py-2 w-full">
                 <option value="">-- Đang tải lớp --</option>
               </select>
             </div>
             <div>
-              <label class="block text-sm mb-1">Phòng (đồng bộ desktop)</label>
+              <label for="att-room" class="block text-sm mb-1">Phòng (đồng bộ desktop)</label>
               <input id="att-room" class="border rounded px-3 py-2 w-full" placeholder="A101" />
             </div>
             <div>
@@ -1783,7 +1904,7 @@
             <canvas id="cam-canvas" class="hidden"></canvas>
             <div id="capture-actions" class="hidden pt-2 border-t space-y-2">
               <p class="text-sm text-gray-600 font-medium">Ảnh đã chụp:</p>
-              <img id="capture-preview" class="hidden w-32 h-32 object-cover rounded border" />
+              <img id="capture-preview" alt="Ảnh khuôn mặt vừa chụp để cập nhật hồ sơ" class="hidden w-32 h-32 object-cover rounded border" />
               <div class="flex gap-2">
                 <button onclick="uploadCaptured()" class="bg-green-600 text-white px-3 py-1.5 rounded text-sm hover:bg-green-700">Tải lên ảnh này</button>
                 <button onclick="clearCapture()" class="bg-gray-200 text-gray-700 px-3 py-1.5 rounded text-sm hover:bg-gray-300">Xóa</button>
@@ -1794,7 +1915,7 @@
           <div class="card space-y-4">
             <h3 class="font-semibold text-gray-800">2. Tải lên tệp từ máy tính</h3>
             <div class="space-y-2">
-              <input type="file" id="face-files" multiple accept="image/*" class="block w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100" />
+              <label for="face-files" class="block text-sm font-medium">Chọn ảnh khuôn mặt</label><input type="file" id="face-files" multiple accept="image/*" class="block w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100" />
               <button onclick="uploadMultipleFiles()" class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700 transition">Gửi các tệp đã chọn</button>
               <p id="multi-status" class="text-sm font-medium text-gray-600 mt-2"></p>
             </div>
@@ -1819,7 +1940,7 @@
         }
         listEl.innerHTML = faces.map(f => `
           <div class="border rounded-lg p-2 text-center space-y-2 bg-gray-50">
-            <img src="${faceImgUrl(f.image_path)}" class="w-full h-32 object-cover rounded bg-gray-200" onerror="this.onerror=null;this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2296%22 height=%2296%22/><rect fill=%22%23e5e7eb%22 width=%2296%22 height=%2296%22/><text x=%2250%25%22 y=%2250%25%22 dominant-baseline=%22middle%22 text-anchor=%22middle%22 fill=%22%239ca3af%22 font-size=%2212%22>No image</text></svg>'" />
+            <img src="${faceImgUrl(f.image_path)}" alt="Ảnh khuôn mặt đã tải lên, trạng thái ${escapeHtml(f.status)}" class="w-full h-32 object-cover rounded bg-gray-200" onerror="this.onerror=null;this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2296%22 height=%2296%22/><rect fill=%22%23e5e7eb%22 width=%2296%22 height=%2296%22/><text x=%2250%25%22 y=%2250%25%22 dominant-baseline=%22middle%22 text-anchor=%22middle%22 fill=%22%239ca3af%22 font-size=%2212%22>No image</text></svg>'" />
             <div class="text-xs">
               <span class="px-2 py-0.5 rounded ${f.status === 'approved' ? 'bg-green-100 text-green-700' : f.status === 'rejected' ? 'bg-red-100 text-red-700' : 'bg-yellow-100 text-yellow-700'}">${f.status}</span>
             </div>
@@ -1830,43 +1951,37 @@
       }
     }
 
-    async function renderMyAttendance() {
+    function changeAttendancePage(page) { renderMyAttendance(page); }
+
+    async function renderMyAttendance(page = 1) {
       const main = document.getElementById('main-content');
-      main.innerHTML = `<h2 class="text-xl font-bold mb-4">Lịch sử điểm danh</h2><div id="my-att-list" class="card">Đang tải...</div>`;
+      main.innerHTML = `<h2 class="text-xl font-bold mb-4">Lịch sử điểm danh</h2><div id="my-att-list" class="card" aria-live="polite">Đang tải...</div>`;
+      const container = document.getElementById('my-att-list');
+      const pageSize = 10;
       try {
-        const records = await api('/api/attendance/my');
-        const container = document.getElementById('my-att-list');
-        if (!records.length) {
+        const result = await api(`/api/attendance/my?page=${page}&page_size=${pageSize}`);
+        if (!result.items.length) {
           container.innerHTML = '<p class="text-gray-500">Chưa có dữ liệu điểm danh.</p>';
           return;
         }
         container.innerHTML = `
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="border-b text-left">
-                <th class="py-2">Mã buổi</th>
-                <th>Lớp</th>
-                <th>Ngày học</th>
-                <th>Thời gian điểm danh</th>
-                <th>Phòng</th>
-                <th>Trạng thái</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${records.map(r => `
-                <tr class="border-b">
-                  <td class="py-2">Buổi #${r.session_id}</td>
-                  <td>${r.class_name || '-'}</td>
-                  <td>${r.session_date ? new Date(r.session_date).toLocaleString() : '-'}</td>
-                  <td>${r.check_in_time ? new Date(r.check_in_time).toLocaleString() : '-'}</td>
-                  <td>${r.room || '-'}</td>
-                  <td><span class="px-2 py-0.5 rounded text-xs ${r.status === 'present' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}">${r.status}</span></td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>`;
+          <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="border-b text-left">
+            <th class="py-2">Mã buổi</th><th>Lớp</th><th>Ngày học</th><th>Thời gian điểm danh</th><th>Phòng</th><th>Trạng thái</th>
+          </tr></thead><tbody id="my-att-rows">${result.items.map(r => `
+            <tr class="border-b"><td class="py-2">Buổi #${r.session_id}</td><td>${r.class_name || '-'}</td>
+            <td>${r.session_date ? new Date(r.session_date).toLocaleString() : '-'}</td>
+            <td>${r.check_in_time ? new Date(r.check_in_time).toLocaleString() : '-'}</td><td>${r.room || '-'}</td>
+            <td><span class="px-2 py-0.5 rounded text-xs ${r.status === 'present' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}">${r.status}</span></td></tr>`).join('')}
+          </tbody></table></div>
+          <nav class="mt-4 flex flex-wrap items-center justify-between gap-3" aria-label="Phân trang lịch sử điểm danh">
+            <span id="my-att-page-label" class="text-sm text-slate-600" aria-live="polite">Trang ${result.page} / ${result.total_pages} · ${result.total} buổi</span>
+            <div class="flex gap-2">
+              <button id="my-att-prev" type="button" class="rounded border px-3 py-2 disabled:opacity-50" ${result.page <= 1 ? 'disabled' : `onclick="changeAttendancePage(${result.page - 1})"`}>Trước</button>
+              <button id="my-att-next" type="button" class="rounded border px-3 py-2 disabled:opacity-50" ${result.page >= result.total_pages ? 'disabled' : `onclick="changeAttendancePage(${result.page + 1})"`}>Sau</button>
+            </div>
+          </nav>`;
       } catch (e) {
-        alert(e.message);
+        if (container) container.innerHTML = `<p class="text-red-700" role="alert">Không tải được lịch sử điểm danh: ${escapeHtml(e.message)} <button type="button" class="underline font-semibold" onclick="renderMyAttendance(${page})">Thử lại</button></p>`;
       }
     }
 

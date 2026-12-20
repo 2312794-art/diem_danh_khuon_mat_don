@@ -1,14 +1,16 @@
-from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Form
+from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Form, Query
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime, timezone
 import os
 import shutil
+import threading
+import time
 from io import BytesIO
 from pathlib import Path
 
@@ -22,6 +24,7 @@ from face_utils import (
     extract_embedding_from_file, extract_embedding, embedding_to_bytes,
     bytes_to_embedding, match_face, check_anti_spoof, save_image, UPLOADS_DIR,
     load_image_bgr, load_image_bgr_from_bytes, anti_spoof_model_available,
+    SFACE_PATH, YUNET_PATH, ANTISPOOF_PATH,
 )
 import numpy as np
 
@@ -30,6 +33,9 @@ import numpy as np
 DESKTOP_LOOKUP_THRESHOLD = 0.28
 DESKTOP_LOOKUP_MARGIN = 0.06
 ATTENDANCE_LATE_AFTER_SECONDS = 15 * 60
+DESKTOP_HEARTBEAT_TTL_SECONDS = 30
+_desktop_heartbeats = {}
+_desktop_heartbeat_lock = threading.Lock()
 
 app = FastAPI(
     title="Face Attendance System API",
@@ -76,6 +82,67 @@ def on_startup():
 
 
 # ==================== AUTH ====================
+@app.get("/api/health")
+def health_check(db: Session = Depends(get_db)):
+    """Report API dependency readiness without downloading or initializing models."""
+    db.execute(text("SELECT 1"))
+    face_recognition_ready = SFACE_PATH.is_file() and YUNET_PATH.is_file()
+    anti_spoof_ready = ANTISPOOF_PATH.is_file()
+    now_monotonic = time.monotonic()
+    now_utc = datetime.now(timezone.utc)
+    with _desktop_heartbeat_lock:
+        heartbeat_snapshot = list(_desktop_heartbeats.values())
+    active_stations = [
+        station for station in heartbeat_snapshot
+        if now_monotonic - station["last_seen_monotonic"] <= DESKTOP_HEARTBEAT_TTL_SECONDS
+    ]
+    latest_heartbeat = max(heartbeat_snapshot, key=lambda station: station["last_seen_monotonic"], default=None)
+    if active_stations:
+        desktop_status = "online"
+        camera_status = (
+            "running" if any(station["camera_status"] == "running" for station in active_stations)
+            else "unavailable" if any(station["camera_status"] == "unavailable" for station in active_stations)
+            else "stopped"
+        )
+    else:
+        desktop_status = "offline" if heartbeat_snapshot else "unknown"
+        camera_status = "unknown"
+    return {
+        "status": "healthy" if face_recognition_ready and anti_spoof_ready else "degraded",
+        "database": "connected",
+        "face_recognition": "ready" if face_recognition_ready else "unavailable",
+        "anti_spoof": "ready" if anti_spoof_ready else "unavailable",
+        "desktop": {
+            "status": desktop_status,
+            "camera_status": camera_status,
+            "online_count": len(active_stations),
+            "last_seen_at": latest_heartbeat["last_seen_at"] if latest_heartbeat else None,
+            "stations": [
+                {
+                    "station_id": station["station_id"],
+                    "status": "online" if station in active_stations else "offline",
+                    "camera_status": station["camera_status"] if station in active_stations else "unknown",
+                    "last_seen_at": station["last_seen_at"],
+                }
+                for station in heartbeat_snapshot
+            ],
+        },
+    }
+
+
+@app.post("/api/desktop/heartbeat")
+def desktop_heartbeat(data: schemas.DesktopHeartbeat):
+    now_utc = datetime.now(timezone.utc)
+    with _desktop_heartbeat_lock:
+        _desktop_heartbeats[data.station_id] = {
+            "station_id": data.station_id,
+            "camera_status": data.camera_status,
+            "last_seen_at": now_utc,
+            "last_seen_monotonic": time.monotonic(),
+        }
+    return {"status": "ok", "station_id": data.station_id, "last_seen_at": now_utc}
+
+
 @app.post("/api/auth/login", response_model=schemas.Token)
 def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     user = auth.authenticate_user(db, form_data.username, form_data.password)
@@ -874,17 +941,17 @@ def manual_attendance(
 @app.get("/api/attendance/my")
 @app.get("/api/my/attendance", include_in_schema=False)
 def my_attendance(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=50),
     db: Session = Depends(get_db),
     current_user: User = Depends(auth.get_current_user),
 ):
     if current_user.role != UserRole.STUDENT:
         raise HTTPException(403)
-    records = (
-        db.query(AttendanceRecord)
-        .filter(AttendanceRecord.student_id == current_user.id)
-        .order_by(AttendanceRecord.created_at.desc())
-        .all()
-    )
+    query = db.query(AttendanceRecord).filter(AttendanceRecord.student_id == current_user.id)
+    total = query.count()
+    total_pages = (total + page_size - 1) // page_size
+    records = query.order_by(AttendanceRecord.created_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
     result = []
     for r in records:
         sess = r.session
@@ -897,7 +964,13 @@ def my_attendance(
             "session_date": sess.session_date if sess else None,
             "room": sess.room if sess else None,
         })
-    return result
+    return {
+        "items": result,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+    }
 
 
 # ==================== DESKTOP API: Face check-in ====================
