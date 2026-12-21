@@ -1,0 +1,209 @@
+{
+  "dataset": "D:\\face_attendance\\dataset",
+  "protocol": {
+    "cpu_only": true,
+    "cpu_model": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
+    "logical_cpu_count": 12,
+    "max_input_side_px": 1280,
+    "recognition_and_antispoof_detector": "yunet",
+    "recognition_thresholds": {
+      "cosine_similarity_min": 0.363,
+      "normalized_euclidean_distance_max": 1.128
+    },
+    "anti_spoof_live_score_min": 0.5,
+    "detection_metric_note": "Tỷ lệ detect trên ảnh dự kiến có mặt; dataset không có ground-truth bbox nên không tính được recall, precision hoặc IoU.",
+    "image_count": 42,
+    "images_are_not_copied_to_output": true
+  },
+  "detection": {
+    "yunet": {
+      "status": "ok",
+      "coverage_not_ground_truth_recall": {
+        "all": {
+          "detected": 42,
+          "images": 42,
+          "face_detection_rate": 1.0
+        },
+        "tilted": {
+          "detected": 14,
+          "images": 14,
+          "face_detection_rate": 1.0
+        },
+        "glasses": {
+          "detected": 1,
+          "images": 1,
+          "face_detection_rate": 1.0
+        }
+      },
+      "latency": {
+        "mean_ms": 71.39623333378474,
+        "median_ms": 78.86900000448804,
+        "p95_ms": 116.94825502199816
+      },
+      "model_size": {
+        "files": [
+          "face_detection_yunet_2023mar.onnx"
+        ],
+        "total_mb": 0.222
+      },
+      "deployment": {
+        "runtime": "OpenCV FaceDetectorYN + ONNX",
+        "direct_opencv_or_onnx": true
+      },
+      "cpu_only": true
+    },
+    "haar": {
+      "status": "ok",
+      "coverage_not_ground_truth_recall": {
+        "all": {
+          "detected": 36,
+          "images": 42,
+          "face_detection_rate": 0.8571428571428571
+        },
+        "tilted": {
+          "detected": 9,
+          "images": 14,
+          "face_detection_rate": 0.6428571428571429
+        },
+        "glasses": {
+          "detected": 1,
+          "images": 1,
+          "face_detection_rate": 1.0
+        }
+      },
+      "latency": {
+        "mean_ms": 100.27955476072661,
+        "median_ms": 98.50599999481346,
+        "p95_ms": 167.62239000818226
+      },
+      "model_size": {
+        "files": [
+          "haarcascade_frontalface_default.xml"
+        ],
+        "total_mb": 0.887
+      },
+      "deployment": {
+        "runtime": "OpenCV CascadeClassifier",
+        "direct_opencv_or_onnx": true
+      },
+      "cpu_only": true
+    },
+    "mtcnn": {
+      "status": "ok",
+      "coverage_not_ground_truth_recall": {
+        "all": {
+          "detected": 41,
+          "images": 42,
+          "face_detection_rate": 0.9761904761904762
+        },
+        "tilted": {
+          "detected": 14,
+          "images": 14,
+          "face_detection_rate": 1.0
+        },
+        "glasses": {
+          "detected": 1,
+          "images": 1,
+          "face_detection_rate": 1.0
+        }
+      },
+      "latency": {
+        "mean_ms": 119.01639523802302,
+        "median_ms": 122.93870000576135,
+        "p95_ms": 216.98500999773387
+      },
+      "model_size": {
+        "files": [],
+        "total_mb": null
+      },
+      "deployment": {
+        "runtime": "PyTorch CPU (facenet-pytorch)",
+        "direct_opencv_or_onnx": false
+      },
+      "cpu_only": true
+    }
+  },
+  "recognition": {
+    "sface": {
+      "status": "ok",
+      "gallery_identities": 7,
+      "recognition_metrics": {
+        "cosine": {
+          "threshold": 0.363,
+          "accuracy": 0.9259259259259259,
+          "FAR": 0.0,
+          "FRR": 0.08,
+          "known_misidentification_rate": 0.0,
+          "correct": 25,
+          "total_probe_images": 27,
+          "known": 25,
+          "unknown": 2
+        },
+        "euclidean": {
+          "threshold": 1.128,
+          "accuracy": 0.9259259259259259,
+          "FAR": 0.0,
+          "FRR": 0.08,
+          "known_misidentification_rate": 0.0,
+          "correct": 25,
+          "total_probe_images": 27,
+          "known": 25,
+          "unknown": 2
+        }
+      },
+      "embedding_latency": {
+        "mean_ms": 28.175873526967788,
+        "median_ms": 27.687450012308545,
+        "p95_ms": 31.380095001077272
+      },
+      "pipeline_latency_per_probe_frame": {
+        "mean_ms": 90.02738888698838,
+        "median_ms": 102.4590999877546,
+        "p95_ms": 138.09791999519803
+      },
+      "model_size": {
+        "files": [
+          "face_recognition_sface_2021dec.onnx"
+        ],
+        "total_mb": 36.904
+      },
+      "deployment": {
+        "runtime": "OpenCV FaceRecognizerSF + ONNX",
+        "direct_opencv_or_onnx": true
+      },
+      "cpu_only": true
+    }
+  },
+  "anti_spoof": {
+    "v2": {
+      "status": "ok",
+      "threshold_real_score": 0.5,
+      "APCER": 0.25,
+      "BPCER": 0.037037037037037035,
+      "ACER": 0.14351851851851852,
+      "live_images": 27,
+      "spoof_images": 8,
+      "model_latency": {
+        "mean_ms": 1.1364114279526152,
+        "median_ms": 1.1158999986946583,
+        "p95_ms": 1.3134600041667
+      },
+      "pipeline_latency_per_probe_frame": {
+        "mean_ms": 77.25339142738709,
+        "median_ms": 82.22030001343228,
+        "p95_ms": 115.80490999913307
+      },
+      "model_size": {
+        "files": [
+          "antispoof_minifasnet.onnx"
+        ],
+        "total_mb": 1.663
+      },
+      "deployment": {
+        "runtime": "ONNX Runtime CPU",
+        "direct_opencv_or_onnx": true
+      },
+      "cpu_only": true
+    }
+  }
+}

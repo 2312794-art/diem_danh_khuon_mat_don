@@ -46,6 +46,7 @@ Logs & Temporary files
 *.log
 logs/
 *.tmp
+/temp/benchmark-cache/
 
 IDE / Editor specific settings
 

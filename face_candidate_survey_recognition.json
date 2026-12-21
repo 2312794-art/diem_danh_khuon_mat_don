@@ -1,0 +1,219 @@
+{
+  "dataset": "D:\\face_attendance\\dataset",
+  "protocol": {
+    "section": "recognition",
+    "cpu_only": true,
+    "cpu_model": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
+    "logical_cpu_count": 12,
+    "max_input_side_px": 1280,
+    "recognition_and_antispoof_detector": "yunet",
+    "recognition_thresholds": {
+      "cosine_similarity_min": 0.363,
+      "normalized_euclidean_distance_max": 1.128
+    },
+    "anti_spoof_live_score_min": 0.5,
+    "detection_metric_note": "Tỷ lệ detect trên ảnh dự kiến có mặt; dataset không có ground-truth bbox nên không tính được recall, precision hoặc IoU.",
+    "image_count": 42,
+    "images_are_not_copied_to_output": true
+  },
+  "detection": {},
+  "recognition": {
+    "sface": {
+      "status": "ok",
+      "gallery_identities": 7,
+      "recognition_metrics": {
+        "cosine": {
+          "threshold": 0.363,
+          "accuracy": 0.9259259259259259,
+          "FAR": 0.0,
+          "FRR": 0.08,
+          "known_misidentification_rate": 0.0,
+          "correct": 25,
+          "total_probe_images": 27,
+          "known": 25,
+          "unknown": 2
+        },
+        "euclidean": {
+          "threshold": 1.128,
+          "accuracy": 0.9259259259259259,
+          "FAR": 0.0,
+          "FRR": 0.08,
+          "known_misidentification_rate": 0.0,
+          "correct": 25,
+          "total_probe_images": 27,
+          "known": 25,
+          "unknown": 2
+        }
+      },
+      "embedding_latency": {
+        "mean_ms": 14.930994119769071,
+        "median_ms": 14.663649999420159,
+        "p95_ms": 17.216645008011255
+      },
+      "pipeline_latency_per_probe_frame": {
+        "mean_ms": 46.32232593118075,
+        "median_ms": 52.46120001538657,
+        "p95_ms": 68.59101000300143
+      },
+      "model_size": {
+        "files": [
+          "face_recognition_sface_2021dec.onnx"
+        ],
+        "total_mb": 36.904
+      },
+      "deployment": {
+        "runtime": "OpenCV FaceRecognizerSF + ONNX",
+        "direct_opencv_or_onnx": true
+      },
+      "cpu_only": true
+    },
+    "facenet": {
+      "status": "ok",
+      "gallery_identities": 7,
+      "recognition_metrics": {
+        "cosine": {
+          "threshold": 0.363,
+          "accuracy": 0.9629629629629629,
+          "FAR": 0.5,
+          "FRR": 0.0,
+          "known_misidentification_rate": 0.0,
+          "correct": 26,
+          "total_probe_images": 27,
+          "known": 25,
+          "unknown": 2
+        },
+        "euclidean": {
+          "threshold": 1.128,
+          "accuracy": 0.9629629629629629,
+          "FAR": 0.5,
+          "FRR": 0.0,
+          "known_misidentification_rate": 0.0,
+          "correct": 26,
+          "total_probe_images": 27,
+          "known": 25,
+          "unknown": 2
+        }
+      },
+      "embedding_latency": {
+        "mean_ms": 42.55420294323224,
+        "median_ms": 41.494400007650256,
+        "p95_ms": 49.24018001183867
+      },
+      "pipeline_latency_per_probe_frame": {
+        "mean_ms": 73.71297778014129,
+        "median_ms": 79.59839998511598,
+        "p95_ms": 97.44342000049073
+      },
+      "model_size": {
+        "files": [
+          "20180402-114759-vggface2.pt"
+        ],
+        "total_mb": 106.715
+      },
+      "deployment": {
+        "runtime": "PyTorch CPU (facenet-pytorch)",
+        "direct_opencv_or_onnx": false
+      },
+      "cpu_only": true
+    },
+    "vgg-face": {
+      "status": "ok",
+      "gallery_identities": 7,
+      "recognition_metrics": {
+        "cosine": {
+          "threshold": 0.363,
+          "accuracy": 0.8888888888888888,
+          "FAR": 0.0,
+          "FRR": 0.0,
+          "known_misidentification_rate": 0.12,
+          "correct": 24,
+          "total_probe_images": 27,
+          "known": 25,
+          "unknown": 2
+        },
+        "euclidean": {
+          "threshold": 1.128,
+          "accuracy": 0.8888888888888888,
+          "FAR": 0.0,
+          "FRR": 0.0,
+          "known_misidentification_rate": 0.12,
+          "correct": 24,
+          "total_probe_images": 27,
+          "known": 25,
+          "unknown": 2
+        }
+      },
+      "embedding_latency": {
+        "mean_ms": 488.7690676439567,
+        "median_ms": 489.34379998536315,
+        "p95_ms": 522.4829400118324
+      },
+      "pipeline_latency_per_probe_frame": {
+        "mean_ms": 517.8328444426706,
+        "median_ms": 519.5537999970838,
+        "p95_ms": 542.3261199903209
+      },
+      "model_size": {
+        "files": [
+          "vgg_face_weights.pth"
+        ],
+        "total_mb": 553.152
+      },
+      "deployment": {
+        "runtime": "DeepFace (backend selected by package)",
+        "direct_opencv_or_onnx": false
+      },
+      "cpu_only": true
+    },
+    "arcface": {
+      "status": "ok",
+      "gallery_identities": 7,
+      "recognition_metrics": {
+        "cosine": {
+          "threshold": 0.363,
+          "accuracy": 0.7777777777777778,
+          "FAR": 0.5,
+          "FRR": 0.16,
+          "known_misidentification_rate": 0.04,
+          "correct": 21,
+          "total_probe_images": 27,
+          "known": 25,
+          "unknown": 2
+        },
+        "euclidean": {
+          "threshold": 1.128,
+          "accuracy": 0.7777777777777778,
+          "FAR": 0.5,
+          "FRR": 0.16,
+          "known_misidentification_rate": 0.04,
+          "correct": 21,
+          "total_probe_images": 27,
+          "known": 25,
+          "unknown": 2
+        }
+      },
+      "embedding_latency": {
+        "mean_ms": 77.27025882238249,
+        "median_ms": 74.75204998627305,
+        "p95_ms": 90.7439750051708
+      },
+      "pipeline_latency_per_probe_frame": {
+        "mean_ms": 106.44622222214282,
+        "median_ms": 110.28100000112318,
+        "p95_ms": 129.00257001747377
+      },
+      "model_size": {
+        "files": [
+          "arcface_weights.pth"
+        ],
+        "total_mb": 130.434
+      },
+      "deployment": {
+        "runtime": "DeepFace (backend selected by package)",
+        "direct_opencv_or_onnx": false
+      },
+      "cpu_only": true
+    }
+  },
+  "anti_spoof": {}
+}

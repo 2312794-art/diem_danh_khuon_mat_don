@@ -11,7 +11,7 @@ pydantic-settings>=2.0
 python-dotenv>=1.0
 
 # Computer Vision & AI Inference Engine
-opencv-python-headless>=4.9
+opencv-python-headless>=4.9,<5
 onnxruntime>=1.17
 insightface>=0.7
 numpy>=1.26
@@ -20,6 +20,7 @@ pillow>=10.0
 # Desktop Client UI & Exporting
 customtkinter>=5.2
 openpyxl>=3.1
+psutil>=5.9
 
 # Utility for Auto-downloading AI Models / Weights
 requests>=2.31

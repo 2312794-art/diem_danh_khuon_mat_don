@@ -1,0 +1,113 @@
+{
+  "dataset": "D:\\face_attendance\\dataset",
+  "protocol": {
+    "section": "anti-spoof",
+    "cpu_only": true,
+    "cpu_model": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
+    "logical_cpu_count": 12,
+    "max_input_side_px": 1280,
+    "recognition_and_antispoof_detector": "yunet",
+    "recognition_thresholds": {
+      "cosine_similarity_min": 0.363,
+      "normalized_euclidean_distance_max": 1.128
+    },
+    "anti_spoof_live_score_min": 0.5,
+    "detection_metric_note": "Tỷ lệ detect trên ảnh dự kiến có mặt; dataset không có ground-truth bbox nên không tính được recall, precision hoặc IoU.",
+    "image_count": 42,
+    "images_are_not_copied_to_output": true
+  },
+  "detection": {},
+  "recognition": {},
+  "anti_spoof": {
+    "v2": {
+      "status": "ok",
+      "threshold_real_score": 0.5,
+      "APCER": 0.25,
+      "BPCER": 0.037037037037037035,
+      "ACER": 0.14351851851851852,
+      "live_images": 27,
+      "spoof_images": 8,
+      "model_latency": {
+        "mean_ms": 1.1566599997292673,
+        "median_ms": 1.1515000078361481,
+        "p95_ms": 1.2794800044503063
+      },
+      "pipeline_latency_per_probe_frame": {
+        "mean_ms": 40.592777143631665,
+        "median_ms": 43.78569999244064,
+        "p95_ms": 58.34311001817696
+      },
+      "model_size": {
+        "files": [
+          "antispoof_minifasnet.onnx"
+        ],
+        "total_mb": 1.663
+      },
+      "deployment": {
+        "runtime": "ONNX Runtime CPU",
+        "direct_opencv_or_onnx": true
+      },
+      "cpu_only": true
+    },
+    "v1se": {
+      "status": "ok",
+      "threshold_real_score": 0.5,
+      "APCER": 0.0,
+      "BPCER": 0.037037037037037035,
+      "ACER": 0.018518518518518517,
+      "live_images": 27,
+      "spoof_images": 8,
+      "model_latency": {
+        "mean_ms": 1.3265657155508441,
+        "median_ms": 1.2108000228181481,
+        "p95_ms": 2.330449991859495
+      },
+      "pipeline_latency_per_probe_frame": {
+        "mean_ms": 41.35454285507357,
+        "median_ms": 44.450199988204986,
+        "p95_ms": 58.31733000522945
+      },
+      "model_size": {
+        "files": [
+          "MiniFASNetV1SE.onnx"
+        ],
+        "total_mb": 1.662
+      },
+      "deployment": {
+        "runtime": "ONNX Runtime CPU",
+        "direct_opencv_or_onnx": true
+      },
+      "cpu_only": true
+    },
+    "deeppix": {
+      "status": "ok",
+      "threshold_real_score": 0.5,
+      "APCER": 0.0,
+      "BPCER": 0.9259259259259259,
+      "ACER": 0.46296296296296297,
+      "live_images": 27,
+      "spoof_images": 8,
+      "model_latency": {
+        "mean_ms": 39.435208573039354,
+        "median_ms": 36.15070000523701,
+        "p95_ms": 64.92077001312282
+      },
+      "pipeline_latency_per_probe_frame": {
+        "mean_ms": 362.69283714022356,
+        "median_ms": 353.4983999852557,
+        "p95_ms": 614.5090300211448
+      },
+      "model_size": {
+        "files": [
+          "DeepPixWeights.hdf5"
+        ],
+        "total_mb": 5.558
+      },
+      "deployment": {
+        "runtime": "PyTorch CPU",
+        "direct_opencv_or_onnx": false
+      },
+      "cpu_only": true
+    }
+  }
+}

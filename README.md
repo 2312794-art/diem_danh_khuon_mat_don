@@ -106,6 +106,14 @@ Trong ứng dụng desktop:
 
 Nếu desktop chạy trên máy khác, nhập địa chỉ máy chủ có thể truy cập từ máy đó, ví dụ `http://192.168.1.10:8000`. Máy chủ và firewall cần cho phép kết nối tới cổng 8000.
 
+Ứng dụng ghi `Cold-start` và `RAM Idle` khi các model đã sẵn sàng; khi camera
+chạy, terminal in `Latency`, `FPS` và RAM hiện tại mỗi giây. Khi dừng camera,
+terminal hiển thị `RAM Peak` và mean/p95 của latency, FPS; 10 frame đầu được
+bỏ qua để warm-up. Để lấy RAM Peak theo phiên dài, giữ camera chạy liên tục
+15–30 phút rồi mới dừng. FPS được tính bằng `1000 / latency_ms`; latency đo
+vòng lặp xử lý trước khi giới hạn tốc độ khung hình. Việc ghi điểm danh chạy
+bất đồng bộ nên thời gian chờ server/ghi DB không nằm trong latency này.
+
 ## Bắt đầu sử dụng
 
 Tài khoản mặc định khi database chưa có tài khoản admin:
@@ -135,6 +143,67 @@ Nếu desktop nhận ra sinh viên có hồ sơ nhưng chưa thuộc lớp, gi�
 - Các model YuNet, SFace và MiniFASNet được tải và kiểm tra checksum tự động khi cần; lần chạy đầu cần có kết nối Internet. Nếu thiếu model chống giả mạo hoặc model không tải/inference được, ứng dụng từ chối thao tác cần kiểm tra chống giả mạo.
 - Hãy giữ an toàn file `.env` và dữ liệu trong database/thư mục `uploads/`; chúng có thể chứa thông tin người dùng và ảnh khuôn mặt.
 - Tài khoản admin mặc định và cấu hình hiện tại chỉ phù hợp chạy thử trên môi trường tin cậy. Không triển khai máy chủ công khai trước khi thay đổi thông tin bảo mật và cấu hình triển khai phù hợp.
+
+## Benchmark các model trên dataset cục bộ
+
+Xem [báo cáo kết quả và giải thích chi tiết cách benchmark](./BAO_CAO_KHAO_SAT_FACE_MODELS.md).
+
+Ba script chạy độc lập đọc trực tiếp `dataset/gallery`, `dataset/probe_real`
+và `dataset/probe_spoof`; không sao chép ảnh và JSON đầu ra không chứa ảnh,
+tên file ảnh hay embedding. Mỗi script chạy một nhóm model trên CPU:
+
+```powershell
+python .\scripts\benchmark_detection.py --output .\detection.json
+python .\scripts\benchmark_recognition.py --output .\recognition.json
+python .\scripts\benchmark_antispoof.py --output .\anti-spoof.json
+```
+
+Mặc định, các script lần lượt so sánh YuNet/Haar/MTCNN/RetinaFace,
+SFace/FaceNet/VGG-Face/ArcFace và MiniFASNetV2/MiniFASNetV1SE/DeepPixBiS.
+Có thể giới hạn ứng viên bằng tham số tương ứng, ví dụ:
+
+```powershell
+python .\scripts\benchmark_detection.py --detection yunet haar
+python .\scripts\benchmark_recognition.py --recognition sface arcface
+python .\scripts\benchmark_antispoof.py --antispoof v2 v1se
+```
+
+Để chạy cả ba nhóm trong một lần, vẫn có thể dùng
+`scripts/benchmark_face_candidates.py`; không truyền `--section` sẽ chạy
+baseline YuNet/Haar, SFace và MiniFASNetV2. Có thể đặt `--section detection`,
+`--section recognition` hoặc `--section anti-spoof` để chạy riêng từng nhóm
+ngay trong script tổng hợp.
+
+`MTCNN`/FaceNet cần `facenet-pytorch`; RetinaFace cần `retina-face`; VGG-Face
+và ArcFace cần `deepface`. Đây là dependencies tùy chọn, không nằm trong
+`requirements.txt`; các model weights tùy chọn có thể tải về lần chạy đầu.
+Script ép các backend PyTorch/ONNX dùng CPU và tắt CUDA cho tiến trình đó.
+Nếu thiếu thư viện/model, trạng thái cùng nguyên nhân sẽ được ghi là
+`unavailable` trong JSON thay vì giả lập kết quả.
+Các model tải trong lúc benchmark được lưu trên ổ D tại
+`temp/benchmark-cache/` (DeepFace và PyTorch cũng được cấu hình dùng cache này),
+không ghi vào cache người dùng trên ổ C.
+Haar cần OpenCV 4.x (`requirements.txt` giới hạn phiên bản dưới 5 vì OpenCV 5
+không cung cấp `CascadeClassifier`). Để tránh tốn RAM quá mức với ảnh dataset
+1920x2560, mặc định mọi ảnh được thu nhỏ đồng nhất với cạnh dài tối đa 1280 px;
+dùng `--max-side 0` để giữ nguyên độ phân giải.
+
+Recognition dùng một detector cố định (mặc định YuNet) cho mọi recognizer.
+Ngưỡng mặc định là cosine `0.363` và Euclid trên embedding đã L2-normalize
+`1.128` (cặp ngưỡng tham chiếu SFace); có thể đặt lại bằng
+`--cosine-threshold` và `--euclidean-threshold`. FAR là tỷ lệ ảnh `unknown`
+được nhận vào gallery; FRR là tỷ lệ probe đã biết bị từ chối. Accuracy tính
+cả nhận đúng người và từ chối đúng ảnh unknown. Anti-spoof coi điểm
+real-confidence từ ngưỡng `0.5` trở lên là ảnh thật; có thể đổi bằng
+`--antispoof-threshold`. Kết quả trên dataset nhỏ này chỉ để so sánh pilot,
+không phải chứng nhận hoặc khuyến nghị triển khai.
+
+Dataset chưa có bounding-box ground truth. Vì vậy detection chỉ báo tỷ lệ ảnh
+dự kiến có mặt mà detector tìm thấy (kèm các nhóm nghiêng/đeo kính nhận diện từ
+tên ảnh); đó không phải recall, precision hay IoU. Latency báo riêng detect,
+embedding/inference và tổng pipeline tương ứng trên từng probe frame. Kích
+thước model được báo khi file weights xác định được; `null` nghĩa là weights
+được đóng gói/cache theo cách script không xác định được thành file riêng.
 
 ## Cấu trúc chính
 

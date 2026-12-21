@@ -1982,7 +1982,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 def root():
     index = WEB_DIR / "index.html"
     if index.exists():
-        return FileResponse(str(index), media_type="text/html; charset=utf-8")
+        return FileResponse(index, media_type="text/html", headers={"Cache-Control": "no-cache"})
     return {"message": "Face Attendance API", "docs": "/docs", "hint": "Thiếu web/index.html"}
 
 
@@ -1991,5 +1991,5 @@ def web_app():
     """Alias trang web."""
     index = WEB_DIR / "index.html"
     if index.exists():
-        return FileResponse(str(index), media_type="text/html; charset=utf-8")
+        return FileResponse(index, media_type="text/html", headers={"Cache-Control": "no-cache"})
     raise HTTPException(404, "Không tìm thấy web/index.html")

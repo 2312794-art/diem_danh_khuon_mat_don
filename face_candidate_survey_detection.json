@@ -1,0 +1,169 @@
+{
+  "dataset": "D:\\face_attendance\\dataset",
+  "protocol": {
+    "section": "detection",
+    "cpu_only": true,
+    "cpu_model": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
+    "logical_cpu_count": 12,
+    "max_input_side_px": 1280,
+    "recognition_and_antispoof_detector": "yunet",
+    "recognition_thresholds": {
+      "cosine_similarity_min": 0.363,
+      "normalized_euclidean_distance_max": 1.128
+    },
+    "anti_spoof_live_score_min": 0.5,
+    "detection_metric_note": "Tỷ lệ detect trên ảnh dự kiến có mặt; dataset không có ground-truth bbox nên không tính được recall, precision hoặc IoU.",
+    "image_count": 42,
+    "images_are_not_copied_to_output": true
+  },
+  "detection": {
+    "yunet": {
+      "status": "ok",
+      "coverage_not_ground_truth_recall": {
+        "all": {
+          "detected": 42,
+          "images": 42,
+          "face_detection_rate": 1.0
+        },
+        "tilted": {
+          "detected": 14,
+          "images": 14,
+          "face_detection_rate": 1.0
+        },
+        "glasses": {
+          "detected": 1,
+          "images": 1,
+          "face_detection_rate": 1.0
+        }
+      },
+      "latency": {
+        "mean_ms": 47.63640476171748,
+        "median_ms": 49.596750002820045,
+        "p95_ms": 79.44843000586843
+      },
+      "model_size": {
+        "files": [
+          "face_detection_yunet_2023mar.onnx"
+        ],
+        "total_mb": 0.222
+      },
+      "deployment": {
+        "runtime": "OpenCV FaceDetectorYN + ONNX",
+        "direct_opencv_or_onnx": true
+      },
+      "cpu_only": true
+    },
+    "haar": {
+      "status": "ok",
+      "coverage_not_ground_truth_recall": {
+        "all": {
+          "detected": 36,
+          "images": 42,
+          "face_detection_rate": 0.8571428571428571
+        },
+        "tilted": {
+          "detected": 9,
+          "images": 14,
+          "face_detection_rate": 0.6428571428571429
+        },
+        "glasses": {
+          "detected": 1,
+          "images": 1,
+          "face_detection_rate": 1.0
+        }
+      },
+      "latency": {
+        "mean_ms": 140.89585952336034,
+        "median_ms": 126.09889998566359,
+        "p95_ms": 248.18147000041787
+      },
+      "model_size": {
+        "files": [
+          "haarcascade_frontalface_default.xml"
+        ],
+        "total_mb": 0.919
+      },
+      "deployment": {
+        "runtime": "OpenCV CascadeClassifier",
+        "direct_opencv_or_onnx": true
+      },
+      "cpu_only": true
+    },
+    "mtcnn": {
+      "status": "ok",
+      "coverage_not_ground_truth_recall": {
+        "all": {
+          "detected": 41,
+          "images": 42,
+          "face_detection_rate": 0.9761904761904762
+        },
+        "tilted": {
+          "detected": 14,
+          "images": 14,
+          "face_detection_rate": 1.0
+        },
+        "glasses": {
+          "detected": 1,
+          "images": 1,
+          "face_detection_rate": 1.0
+        }
+      },
+      "latency": {
+        "mean_ms": 169.36152856838558,
+        "median_ms": 180.69894998916425,
+        "p95_ms": 305.97937000129605
+      },
+      "model_size": {
+        "files": [
+          "onet.pt",
+          "pnet.pt",
+          "rnet.pt"
+        ],
+        "total_mb": 1.899
+      },
+      "deployment": {
+        "runtime": "PyTorch CPU (facenet-pytorch)",
+        "direct_opencv_or_onnx": false
+      },
+      "cpu_only": true
+    },
+    "retinaface": {
+      "status": "ok",
+      "coverage_not_ground_truth_recall": {
+        "all": {
+          "detected": 41,
+          "images": 42,
+          "face_detection_rate": 0.9761904761904762
+        },
+        "tilted": {
+          "detected": 14,
+          "images": 14,
+          "face_detection_rate": 1.0
+        },
+        "glasses": {
+          "detected": 1,
+          "images": 1,
+          "face_detection_rate": 1.0
+        }
+      },
+      "latency": {
+        "mean_ms": 2693.0917190495943,
+        "median_ms": 2519.2054500075756,
+        "p95_ms": 3329.4232100000954
+      },
+      "model_size": {
+        "files": [
+          "retinaface.pth"
+        ],
+        "total_mb": 112.657
+      },
+      "deployment": {
+        "runtime": "TensorFlow CPU (retina-face)",
+        "direct_opencv_or_onnx": false
+      },
+      "cpu_only": true
+    }
+  },
+  "recognition": {},
+  "anti_spoof": {}
+}

@@ -6,10 +6,13 @@ Desktop = Monolithic AI Edge
 """
 from __future__ import annotations
 
+import time
+
+t_start = time.perf_counter()
+
 import os
 import sys
 import threading
-import time
 import tkinter as tk
 from tkinter import ttk
 from datetime import datetime, timezone
@@ -18,7 +21,15 @@ from pathlib import Path
 from collections import deque
 
 import numpy as np
+import psutil
 import requests
+
+proc = psutil.Process(os.getpid())
+
+
+def ram_mb() -> float:
+    return proc.memory_info().rss / (1024 * 1024)
+
 
 try:
     import cv2
@@ -44,13 +55,34 @@ try:
 except Exception:
     _host = "pc"
 DEVICE_INFO = f"edge-{_host}"
-COLOR_PRIMARY = "#7767E8"
-COLOR_PRIMARY_DARK = "#5E50C9"
-COLOR_TEXT = "#322D52"
-COLOR_MUTED = "#77718E"
-COLOR_SUCCESS = "#15805D"
-COLOR_ERROR = "#B42318"
-COLOR_PENDING = "#B54708"
+COLOR_PRIMARY = "#6046CA"
+COLOR_PRIMARY_DARK = "#5037B5"
+COLOR_TEXT = "#202534"
+COLOR_MUTED = "#586174"
+COLOR_SUCCESS = "#116743"
+COLOR_ERROR = "#A32335"
+COLOR_PENDING = "#884600"
+COLOR_PAGE = "#F7F8FB"
+COLOR_BORDER = "#E2E5ED"
+COLOR_SELECTED = "#F0EDFF"
+
+
+def ui_font(size=14, strong=False):
+    # Negative Tk font sizes are pixels, matching the web scale.
+    return ("Segoe UI Semibold" if strong else "Segoe UI", -size)
+
+
+class StatusLabel(tk.Label):
+    def configure(self, cnf=None, **options):
+        if "fg" in options:
+            options["bg"] = {
+                COLOR_SUCCESS: "#E7F7EF",
+                COLOR_PENDING: "#FFF3D9",
+                COLOR_ERROR: "#FDECEF",
+            }.get(options["fg"], COLOR_PAGE)
+        return super().configure(cnf, **options)
+
+
 # Xử lý nhận diện mỗi N frame để giữ ≥25 FPS hiển thị
 PROCESS_EVERY_N_FRAMES = 2
 MATCH_COOLDOWN_SEC = 2.0  # tránh điểm danh trùng liên tục cùng người
@@ -63,12 +95,15 @@ class FaceAttendanceApp:
             ctk.set_default_color_theme(str(Path(__file__).resolve().with_name("lavender.json")))
             self.root = ctk.CTk()
         else:
-            self.root = ctk.Tk()
+            self.root = tk.Tk()
         self.root.title("AI Edge — Điểm danh Gương mặt")
-        self.root.geometry("1120x760")
+        self.root.geometry("1120x720")
         self.root.minsize(900, 720)
         if USE_CTK:
-            self.root.configure(fg_color="#F3F1FD")
+            self.root.configure(fg_color=COLOR_PAGE)
+        else:
+            self.root.configure(bg=COLOR_PAGE)
+        self.root.option_add("*Font", ui_font())
 
         self.cap = None
         self.running = False
@@ -95,6 +130,11 @@ class FaceAttendanceApp:
         self.last_match_time = 0.0
         self.frame_i = 0
         self.fps_times = deque(maxlen=30)
+        self._metric_frame_count = 0
+        self._metric_latencies_ms = []
+        self._metric_fps = []
+        self._metric_ram_peak_mb = ram_mb()
+        self._metric_last_log = 0.0
         self.last_result: Optional[EdgeResult] = None
         self._active_liveness = ActiveLiveness()
         self._lock = threading.Lock()
@@ -129,218 +169,186 @@ class FaceAttendanceApp:
 
     def _cold_start(self):
         try:
-            ms = warm_up()
-            self.log(f"Cold-start models: {ms:.0f} ms")
+            warm_up()
         except Exception as e:
             self.log(f"Warm-up lỗi: {e}")
+            return
+        self.log(f"Cold-start: {time.perf_counter() - t_start:.2f} s")
+        if not self.running:
+            self.log(f"RAM Idle: {ram_mb():.1f} MB")
+        else:
+            self.log("RAM Idle: skipped (camera started before model warm-up finished)")
 
     def _build_ui(self):
-        if USE_CTK:
-            header = ctk.CTkFrame(self.root, fg_color="#FFFFFF", corner_radius=14)
-        else:
-            header = ctk.Frame(self.root, bg="#FFFFFF")
-        header.pack(fill="x", padx=16, pady=(14, 8))
+        header = tk.Frame(self.root, bg="white", highlightthickness=1, highlightbackground=COLOR_BORDER)
+        header.pack(fill="x", padx=24, pady=(24, 16))
+        controls = tk.Frame(header, bg="white")
+        controls.pack(fill="x", padx=16, pady=12)
+        controls.columnconfigure(2, weight=1)
+        tk.Label(controls, text="Face Attendance", font=ui_font(24, True),
+                 fg=COLOR_TEXT, bg="white").grid(row=0, column=0, padx=(0, 24))
 
-        title_row = ctk.CTkFrame(header, fg_color="transparent") if USE_CTK else ctk.Frame(header, bg="#FFFFFF")
-        title_row.pack(fill="x", padx=12, pady=(4, 0))
-        if USE_CTK:
-            ctk.CTkLabel(title_row, text="▣", text_color=COLOR_PRIMARY,
-                         font=("", 26, "bold")).pack(side="left", padx=(16, 8), pady=10)
-            title_box = ctk.CTkFrame(title_row, fg_color="transparent")
-            title_box.pack(side="left", pady=7)
-            ctk.CTkLabel(title_box, text="Face Attendance",
-                         text_color=COLOR_TEXT, font=("", 16, "bold")).pack(anchor="w")
-            ctk.CTkLabel(title_box, text="SMART CLASSROOM • EDGE DEVICE",
-                         text_color=COLOR_MUTED, font=("", 9)).pack(anchor="w")
-        else:
-            title_box = tk.Frame(title_row, bg="#FFFFFF")
-            title_box.pack(side="left", padx=(10, 0), pady=7)
-            tk.Label(title_box, text="Face Attendance", fg=COLOR_TEXT, bg="#FFFFFF",
-                     font=("Segoe UI", 16, "bold")).pack(anchor="w")
-            tk.Label(title_box, text="SMART CLASSROOM • EDGE DEVICE", fg=COLOR_MUTED,
-                     bg="#FFFFFF", font=("Segoe UI", 9)).pack(anchor="w")
-
-        controls = ctk.CTkFrame(header, fg_color="transparent") if USE_CTK else tk.Frame(header, bg="#FFFFFF")
-        controls.pack(fill="x", padx=14, pady=(2, 12))
-        row_inputs = ctk.CTkFrame(controls, fg_color="transparent") if USE_CTK else tk.Frame(controls, bg="#FFFFFF")
-        row_inputs.pack(fill="x", pady=(0, 6))
-        row_actions = ctk.CTkFrame(controls, fg_color="transparent") if USE_CTK else tk.Frame(controls, bg="#FFFFFF")
-        row_actions.pack(fill="x")
-
-        def L(parent, text):
-            return ctk.CTkLabel(parent, text=text, text_color=COLOR_MUTED) if USE_CTK else tk.Label(parent, text=text, fg=COLOR_MUTED, bg="#FFFFFF")
-
-        def E(parent, width):
-            return ctk.CTkEntry(parent, width=width, height=34, corner_radius=8,
-                                fg_color="#F8F7FC", border_color="#D8D2F1",
-                                text_color=COLOR_TEXT) if USE_CTK else tk.Entry(parent, width=max(12, width // 9))
-
-        def B(parent, text, cmd):
+        def field(column, title, width):
+            tk.Label(controls, text=title, font=ui_font(13, True), fg=COLOR_MUTED,
+                     bg="white").grid(row=0, column=column, padx=(0, 8))
             if USE_CTK:
-                return ctk.CTkButton(parent, text=text, command=cmd, height=34,
-                                     corner_radius=8, fg_color=COLOR_PRIMARY,
-                                     hover_color=COLOR_PRIMARY_DARK, text_color="#FFFFFF")
-            return tk.Button(parent, text=text, command=cmd, fg="#FFFFFF", bg=COLOR_PRIMARY,
-                             activebackground=COLOR_PRIMARY_DARK, activeforeground="#FFFFFF",
-                             relief="flat", padx=12, pady=6)
+                entry = ctk.CTkEntry(controls, width=width, height=40)
+            else:
+                entry = tk.Entry(controls, width=width // 9, relief="flat", highlightthickness=1,
+                                 highlightbackground=COLOR_BORDER, highlightcolor=COLOR_PRIMARY)
+            entry.grid(row=0, column=column + 1, sticky="nsew", padx=(0, 16))
+            return entry
 
-        row_inputs.grid_columnconfigure(1, weight=1)
-        L(row_inputs, "API").grid(row=0, column=0, sticky="w", padx=(2, 6))
-        self.api_entry = E(row_inputs, 180)
-        self.api_entry.grid(row=0, column=1, sticky="ew", padx=(0, 14))
-        try:
-            self.api_entry.insert(0, API_BASE)
-        except Exception:
-            pass
-        L(row_inputs, "Phòng").grid(row=0, column=2, sticky="w", padx=(0, 6))
-        self.room_entry = E(row_inputs, 110)
-        self.room_entry.grid(row=0, column=3, sticky="ew", padx=(0, 2))
-        row_inputs.grid_columnconfigure(3, weight=0, minsize=110)
+        def button(parent, title, command, primary=False):
+            bg = COLOR_PRIMARY if primary else COLOR_SELECTED
+            fg = "white" if primary else COLOR_PRIMARY_DARK
+            if USE_CTK:
+                return ctk.CTkButton(parent, text=title, command=command, height=40,
+                                     font=("Segoe UI Semibold", 14), fg_color=bg,
+                                     text_color=fg, text_color_disabled=COLOR_SELECTED if primary else COLOR_MUTED,
+                                     hover_color=COLOR_PRIMARY_DARK if primary else COLOR_BORDER)
+            return tk.Button(parent, text=title, command=command, bg=bg, fg=fg,
+                             activebackground=COLOR_PRIMARY_DARK, activeforeground="white",
+                             font=ui_font(14, True), relief="flat", padx=12, pady=8)
 
-        self.connect_btn = B(row_actions, "Đồng bộ session", self.connect_session)
-        self.connect_btn.pack(side="left", padx=(0, 8))
-        self.start_btn = B(row_actions, "Bắt đầu camera", self.toggle_camera)
+        self.api_entry = field(1, "API", 120)
+        self.api_entry.insert(0, API_BASE)
+        self.room_entry = field(3, "Phòng", 88)
+        self.connect_btn = button(controls, "Đồng bộ buổi học", self.connect_session, True)
+        self.connect_btn.grid(row=0, column=5, padx=(0, 8))
+        self.start_btn = button(controls, "Bắt đầu camera", self.toggle_camera)
         self.start_btn.configure(state="disabled")
-        self.start_btn.pack(side="left", padx=(0, 12))
-        self.status_label = L(row_actions, "● Chưa kết nối")
-        self.status_label.pack(side="left", fill="x", expand=True, padx=2)
-        self.fps_label = L(row_actions, "FPS: — | Latency: —")
-        self.fps_label.pack(side="right", padx=(8, 2))
+        self.start_btn.grid(row=0, column=6)
+        self.status_label = tk.Label(controls, width=1, text="● Chưa kết nối", fg=COLOR_MUTED,
+                                     bg="white", anchor="w", font=ui_font())
+        self.status_label.grid(row=1, column=0, columnspan=5, sticky="ew", pady=(8, 0))
+        self.fps_label = tk.Label(controls, text="FPS: — | Latency: —", fg=COLOR_MUTED,
+                                  bg="white", font=ui_font(13))
+        self.fps_label.grid(row=1, column=5, columnspan=2, sticky="e", pady=(8, 0))
 
-        body = tk.Frame(self.root, bg="#F3F1FD")
-        body.pack(fill="both", expand=True, padx=16, pady=(4, 16))
-        body.grid_columnconfigure(0, weight=1)
-        body.grid_rowconfigure(0, weight=3, minsize=340)
-        body.grid_rowconfigure(1, weight=2, minsize=170)
+        body = tk.Frame(self.root, bg=COLOR_PAGE)
+        body.pack(fill="both", expand=True, padx=24, pady=(0, 24))
+        body.columnconfigure(0, weight=2, uniform="panel")
+        body.columnconfigure(1, weight=1, uniform="panel")
+        body.rowconfigure(1, weight=1)
 
-        top_row = tk.Frame(body, bg="#F3F1FD")
-        top_row.grid(row=0, column=0, sticky="nsew")
-        top_row.grid_columnconfigure(0, weight=3, uniform="top_cards")
-        top_row.grid_columnconfigure(1, weight=2, uniform="top_cards")
-        top_row.grid_rowconfigure(0, weight=1)
+        def card():
+            return tk.Frame(body, bg="white", highlightthickness=1, highlightbackground=COLOR_BORDER)
 
-        camera_card = tk.Frame(top_row, bg="#FFFFFF", highlightthickness=1,
-                               highlightbackground="#E7E4F0")
-        camera_card.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
-        tk.Label(camera_card, text="KHU VỰC CAMERA", fg=COLOR_PRIMARY_DARK, bg="#FFFFFF",
-                 font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x", padx=14, pady=(12, 6))
-        self.video_label = tk.Label(
-            camera_card, text="Camera chưa được bật\n\nĐồng bộ buổi điểm danh để bắt đầu",
-            fg="#AAA5BC", bg="#F7F8FC", font=("Segoe UI", 14),
-        )
-        self.video_label.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        camera = card()
+        camera.grid(row=0, column=0, rowspan=2, sticky="nsew", padx=(0, 8))
+        camera.pack_propagate(False)
+        self.camera_hint = tk.Label(camera, text="Đồng bộ buổi học để bật camera",
+                                    bg=COLOR_SELECTED, fg=COLOR_PRIMARY_DARK,
+                                    font=ui_font(22, True), pady=12, wraplength=500)
+        self.camera_hint.pack(side="bottom", fill="x", padx=16, pady=(8, 16))
+        self.camera_hint.bind("<Configure>", lambda e: self.camera_hint.configure(
+            wraplength=max(200, e.width - 24)))
+        self.video_label = tk.Label(camera, text="Camera chưa bật", fg="white", bg="#151821",
+                                    font=ui_font(18, True), borderwidth=0)
+        self.video_label.pack(fill="both", expand=True, padx=16, pady=(16, 0))
 
-        info_card = tk.Frame(top_row, bg="#FFFFFF",
-                             highlightthickness=1, highlightbackground="#E7E4F0")
-        info_card.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
-        countdown_card = tk.Frame(info_card, bg="#F8F7FC", highlightthickness=1,
-                                  highlightbackground="#E7E4F0")
-        countdown_card.pack(fill="x", padx=16, pady=(14, 8))
-        tk.Label(countdown_card, text="HẠN ĐIỂM DANH",
-                 fg="#77718E", bg="#F8F7FC",
-                 font=("Segoe UI", 9, "bold")).pack(pady=(7, 0))
-        self.attendance_countdown_label = tk.Label(
-            countdown_card, text="Chưa đồng bộ buổi học", fg="#667085",
-            bg="#F8F7FC", font=("Segoe UI", 16, "bold"),
-        )
-        self.attendance_countdown_label.pack(pady=(0, 7))
-        tk.Label(info_card, text="Thông tin sinh viên", fg=COLOR_PRIMARY_DARK, bg="#FFFFFF",
-                 font=("Segoe UI", 11, "bold"), anchor="w").pack(fill="x", padx=16, pady=(8, 12))
-        self.student_name_label = tk.Label(info_card, text="Chưa nhận diện", fg="#28364A",
-                                           bg="#FFFFFF", font=("Segoe UI", 17, "bold"), anchor="w")
-        self.student_name_label.pack(fill="x", padx=16, pady=(4, 8))
-        self.student_code_label = tk.Label(info_card, text="Mã sinh viên: —", fg="#667085",
-                                           bg="#FFFFFF", font=("Segoe UI", 11), anchor="w")
-        self.student_code_label.pack(fill="x", padx=16, pady=5)
-        self.student_class_label = tk.Label(info_card, text="Lớp: —", fg="#667085",
-                                            bg="#FFFFFF", font=("Segoe UI", 11), anchor="w")
-        self.student_class_label.pack(fill="x", padx=16, pady=5)
-        self.student_status_label = tk.Label(info_card, text="Đưa khuôn mặt vào khung hình",
-                                             fg="#667085", bg="#F7F8FC", font=("Segoe UI", 10),
-                                             anchor="w", padx=10, pady=9)
-        self.student_status_label.pack(fill="x", padx=16, pady=(14, 8))
-        self.student_time_label = tk.Label(info_card, text="Thời gian: —", fg="#667085",
-                                           bg="#FFFFFF", font=("Segoe UI", 10), anchor="w")
-        self.student_time_label.pack(fill="x", padx=16, pady=4)
-        self.lookup_button = tk.Button(
-            info_card, text="Tìm sinh viên trong toàn hệ thống",
-            command=self.lookup_unknown_student, state="disabled",
-            fg="#FFFFFF", bg=COLOR_PRIMARY, activebackground=COLOR_PRIMARY_DARK,
-            activeforeground="#FFFFFF", relief="flat", padx=10, pady=8,
-            font=("Segoe UI", 9, "bold"),
-        )
-        self.lookup_button.pack(fill="x", padx=16, pady=(14, 6))
-        self.approve_button = tk.Button(
-            info_card, text="Gửi yêu cầu giảng viên thêm vào lớp",
-            command=self.send_student_request, state="disabled",
-            fg="#FFFFFF", bg=COLOR_SUCCESS, activebackground="#116A4D",
-            activeforeground="#FFFFFF", relief="flat", padx=10, pady=8,
-            font=("Segoe UI", 9, "bold"),
-        )
-        self.approve_button.pack(fill="x", padx=16, pady=6)
+        info = card()
+        info.grid(row=0, column=1, sticky="nsew", padx=(8, 0), pady=(0, 16))
+        tk.Label(info, text="Hạn điểm danh", font=ui_font(13, True), fg=COLOR_MUTED,
+                 bg="white").pack(pady=(12, 0))
+        self.attendance_countdown_label = tk.Label(info, text="Chưa đồng bộ buổi học",
+                                                   fg=COLOR_MUTED, bg="white", font=ui_font(18, True))
+        self.attendance_countdown_label.pack(fill="x", padx=16)
+        self.student_status_label = StatusLabel(info, text="Nhìn thẳng vào camera", fg=COLOR_MUTED,
+                                                bg=COLOR_PAGE, font=ui_font(14, True), pady=8, justify="center")
+        self.student_status_label.pack(fill="x", padx=16, pady=8)
 
-        list_card = tk.Frame(body, bg="#FFFFFF",
-                             highlightthickness=1, highlightbackground="#E7E4F0")
-        list_card.grid(row=1, column=0, sticky="nsew", pady=(12, 0))
-        list_header = tk.Frame(list_card, bg=COLOR_PRIMARY, height=38)
-        list_header.pack(fill="x", padx=10, pady=(10, 7))
-        list_header.pack_propagate(False)
-        tk.Label(list_header, text="  Danh sách điểm danh", fg="#FFFFFF", bg=COLOR_PRIMARY,
-                 font=("Segoe UI", 10, "bold"), anchor="w").pack(side="left", fill="y")
-        self.attendance_count_label = tk.Label(list_header, text="0", fg="#FFFFFF", bg=COLOR_PRIMARY_DARK,
-                                               font=("Segoe UI", 9, "bold"), padx=8)
-        self.attendance_count_label.pack(side="right", padx=8, pady=5)
+        def detail(text, name=False):
+            label = tk.Label(info, text=text, bg="white", anchor="w", justify="left",
+                             fg=COLOR_TEXT if name else COLOR_MUTED,
+                             font=ui_font(22, True) if name else ui_font())
+            label.pack(fill="x", padx=16, pady=(0, 4))
+            return label
 
-        tabs = ttk.Notebook(list_card)
-        tabs.pack(fill="both", expand=True, padx=10, pady=(0, 8))
-        self.attendance_tabs = tabs
-        attendance_tab = tk.Frame(tabs, bg="#FFFFFF")
-        unknown_tab = tk.Frame(tabs, bg="#FFFFFF")
-        tabs.add(attendance_tab, text="Đã điểm danh")
-        self.unknown_tab = unknown_tab
-        tabs.add(unknown_tab, text="Sinh viên chưa nhận diện (0)")
+        self.student_name_label = detail("Chưa nhận diện", True)
+        self.student_code_label = detail("Mã sinh viên: —")
+        self.student_class_label = detail("Lớp: —")
+        self.student_time_label = detail("Thời gian: —")
+        self.student_time_label.pack_configure(pady=(0, 12))
+        self.lookup_button = button(info, "Tìm sinh viên trong toàn hệ thống", self.lookup_unknown_student)
+        self.approve_button = button(info, "Gửi yêu cầu giảng viên thêm vào lớp", self.send_student_request)
+        for action in (self.lookup_button, self.approve_button):
+            action.configure(state="disabled")
 
-        table_frame = tk.Frame(attendance_tab, bg="#FFFFFF")
-        table_frame.pack(fill="both", expand=True, padx=2, pady=2)
-        style = ttk.Style()
-        style.configure("Attendance.Treeview", rowheight=30, font=("Segoe UI", 9))
-        style.configure("Attendance.Treeview.Heading", font=("Segoe UI", 9, "bold"))
-        columns = ("index", "student_code", "name", "class", "time", "status")
-        self.attendance_table = ttk.Treeview(table_frame, columns=columns, show="headings",
-                                             style="Attendance.Treeview", height=5)
-        headings = {"index": "STT", "student_code": "Mã SV", "name": "Họ tên",
-                    "class": "Lớp", "time": "Thời gian", "status": "Kết quả"}
-        widths = {"index": 48, "student_code": 135, "name": 190, "class": 100,
-                  "time": 150, "status": 100}
-        for col in columns:
-            self.attendance_table.heading(col, text=headings[col])
-            self.attendance_table.column(col, width=widths[col], anchor="center" if col in ("index", "time", "status") else "w")
-        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.attendance_table.yview)
-        self.attendance_table.configure(yscrollcommand=scrollbar.set)
-        self.attendance_table.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
+        def wrap_details(event):
+            for label in (self.student_status_label, self.student_name_label, self.student_class_label,
+                          self.student_time_label):
+                label.configure(wraplength=max(180, event.width - 40))
 
-        tk.Label(unknown_tab,
-                 text="Các lượt khuôn mặt chưa khớp sinh viên trong danh sách lớp. "
-                      "Vui lòng kiểm tra danh tính trước khi thêm sinh viên vào lớp.",
-                 fg="#667085", bg="#FFFFFF", font=("Segoe UI", 9), anchor="w",
-                 justify="left", wraplength=980).pack(fill="x", padx=8, pady=(5, 7))
-        unknown_frame = tk.Frame(unknown_tab, bg="#FFFFFF")
-        unknown_frame.pack(fill="both", expand=True, padx=2, pady=(0, 2))
-        unknown_columns = ("index", "time", "similarity", "message")
-        self.unknown_table = ttk.Treeview(unknown_frame, columns=unknown_columns,
-                                          show="headings", style="Attendance.Treeview", height=4)
-        for col, title, width in (("index", "STT", 55), ("time", "Thời gian", 180),
-                                  ("similarity", "Độ khớp cao nhất", 155),
-                                  ("message", "Trạng thái", 400)):
-            self.unknown_table.heading(col, text=title)
-            self.unknown_table.column(col, width=width,
-                                      anchor="center" if col in ("index", "time", "similarity") else "w")
-        unknown_scroll = ttk.Scrollbar(unknown_frame, orient="vertical",
-                                       command=self.unknown_table.yview)
-        self.unknown_table.configure(yscrollcommand=unknown_scroll.set)
-        self.unknown_table.pack(side="left", fill="both", expand=True)
-        unknown_scroll.pack(side="right", fill="y")
+        info.bind("<Configure>", wrap_details)
+        list_card = card()
+        list_card.grid(row=1, column=1, sticky="nsew", padx=(8, 0))
+        list_card.pack_propagate(False)
+        list_header = tk.Frame(list_card, bg="white")
+        list_header.pack(fill="x", padx=16, pady=(12, 8))
+        tk.Label(list_header, text="Danh sách điểm danh", fg=COLOR_TEXT, bg="white",
+                 font=ui_font(18, True)).pack(side="left")
+        self.attendance_count_label = tk.Label(list_header, text="0", fg=COLOR_PRIMARY_DARK,
+                                               bg=COLOR_SELECTED, font=ui_font(14, True), padx=8)
+        self.attendance_count_label.pack(side="right")
+
+        style = ttk.Style(self.root)
+        style.theme_use("clam")
+        style.configure("TNotebook", background="white", borderwidth=0)
+        style.configure("TNotebook.Tab", font=ui_font(13, True), padding=(8, 4),
+                        background=COLOR_PAGE, foreground=COLOR_MUTED)
+        style.map("TNotebook.Tab", background=[("selected", COLOR_SELECTED)],
+                  foreground=[("selected", COLOR_PRIMARY_DARK)])
+        style.configure("Attendance.Treeview", rowheight=40, font=ui_font(), foreground=COLOR_TEXT,
+                        background="white", fieldbackground="white", bordercolor=COLOR_BORDER)
+        style.map("Attendance.Treeview", background=[("selected", COLOR_SELECTED)],
+                  foreground=[("selected", COLOR_PRIMARY_DARK)])
+        style.configure("Attendance.Treeview.Heading", font=ui_font(13, True), background=COLOR_PAGE,
+                        foreground=COLOR_MUTED, bordercolor=COLOR_BORDER, padding=4)
+        self.attendance_tabs = ttk.Notebook(list_card)
+        self.attendance_tabs.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+
+        def make_table(title, fields):
+            tab = tk.Frame(self.attendance_tabs, bg="white")
+            self.attendance_tabs.add(tab, text=title)
+            tab.rowconfigure(0, weight=1)
+            tab.columnconfigure(0, weight=1)
+            table = ttk.Treeview(tab, columns=[key for key, _, _ in fields], show="headings",
+                                 style="Attendance.Treeview", height=3)
+            for key, heading, width in fields:
+                table.heading(key, text=heading, anchor="w")
+                table.column(key, width=width, minwidth=width, anchor="w")
+            vertical = ttk.Scrollbar(tab, command=table.yview)
+            horizontal = ttk.Scrollbar(tab, orient="horizontal", command=table.xview)
+            table.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+            table.grid(row=0, column=0, sticky="nsew")
+            vertical.grid(row=0, column=1, sticky="ns")
+            horizontal.grid(row=1, column=0, sticky="ew")
+            return tab, table
+
+        _, self.attendance_table = make_table("Đã điểm danh", [
+            ("index", "STT", 48), ("student_code", "Mã SV", 104), ("name", "Họ tên", 184),
+            ("class", "Lớp", 100), ("time", "Thời gian", 152), ("status", "Kết quả", 96)])
+        self.attendance_table.configure(displaycolumns=("student_code", "name", "status", "time", "class", "index"))
+        self.unknown_tab, self.unknown_table = make_table("Chưa khớp (0)", [
+            ("index", "STT", 48), ("time", "Thời gian", 152),
+            ("similarity", "Độ khớp", 88), ("message", "Trạng thái", 320)])
+
+        def layout(event):
+            if event.widget != self.root:
+                return
+            scale = ctk.ScalingTracker.get_window_scaling(self.root) if USE_CTK else 1
+            narrow = event.width / scale < 1040
+            margin = 12 if narrow else 24
+            header.pack_configure(padx=margin, pady=(margin, 16))
+            body.pack_configure(padx=margin, pady=(0, margin))
+            camera.grid_configure(rowspan=1 if narrow else 2)
+            list_card.grid_configure(column=0 if narrow else 1, columnspan=2 if narrow else 1,
+                                     padx=0 if narrow else (8, 0))
+            body.rowconfigure(0, minsize=280 if narrow else 0)
+
+        self.root.bind("<Configure>", layout, add="+")
         self.log_box = None
 
     def log(self, msg: str):
@@ -361,7 +369,7 @@ class FaceAttendanceApp:
     def _set_status(self, text: str, color: str = COLOR_MUTED):
         try:
             if threading.get_ident() == self._ui_thread_id:
-                options = {"text": text, "text_color": color} if USE_CTK else {"text": text, "fg": color}
+                options = {"text": text, "fg": color}
                 self.status_label.configure(**options)
             else:
                 self.root.after(0, self._set_status, text, color)
@@ -389,7 +397,7 @@ class FaceAttendanceApp:
         self.late_after_seconds = int(late_after_seconds or 15 * 60)
         if self.session_start_time is None:
             self.attendance_countdown_label.configure(
-                text="Không có thời điểm mở buổi", fg="#B54708"
+                text="Không có thời điểm mở buổi", fg=COLOR_PENDING, font=ui_font(14)
             )
             self.log("Không nhận được thời điểm mở buổi; không thể hiển thị đếm ngược đi trễ.")
             return
@@ -406,12 +414,12 @@ class FaceAttendanceApp:
         if elapsed <= self.late_after_seconds:
             remaining = ceil(self.late_after_seconds - elapsed)
             text = f"Còn {remaining // 60:02d}:{remaining % 60:02d}"
-            color = "#318A67"
+            color = COLOR_SUCCESS
         else:
             late = int(elapsed - self.late_after_seconds)
             text = f"ĐÃ TRỄ {late // 60:02d}:{late % 60:02d}"
-            color = "#B42318"
-        self.attendance_countdown_label.configure(text=text, fg=color)
+            color = COLOR_PENDING
+        self.attendance_countdown_label.configure(text=text, fg=color, font=ui_font(32, True))
         self.countdown_after_id = self.root.after(1000, self._update_attendance_countdown)
 
     def _show_student_result(self, result: EdgeResult):
@@ -424,7 +432,7 @@ class FaceAttendanceApp:
         self.student_code_label.configure(text=f"Mã sinh viên: {code}")
         self.student_class_label.configure(text=f"Lớp: {self.class_name or '—'}")
         self.student_status_label.configure(
-            text=f"✓  Đã điểm danh  •  Độ khớp {result.confidence:.3f}", fg="#12805C"
+            text=f"✓  Đã điểm danh  •  Độ khớp {result.confidence:.3f}", fg=COLOR_SUCCESS
         )
         self.student_time_label.configure(text=f"Thời gian: {now}")
 
@@ -449,11 +457,14 @@ class FaceAttendanceApp:
         self._unknown_embedding = None
         self._unknown_frame = None
         self._lookup_in_progress = False
+        self.lookup_button.pack_forget()
+        self.approve_button.pack_forget()
         self.lookup_button.configure(state="disabled")
         self.approve_button.configure(state="disabled")
 
     def _show_unrecognized(self, result: EdgeResult):
         if self._unknown_embedding is not None and not self._lookup_in_progress:
+            self.lookup_button.pack(fill="x", padx=16, pady=(0, 12))
             self.lookup_button.configure(state="normal")
         if self._unknown_candidate and self._candidate_query_embedding is not None:
             current = self._unknown_embedding
@@ -465,6 +476,7 @@ class FaceAttendanceApp:
                     return
             self._unknown_candidate = None
             self._candidate_query_embedding = None
+            self.approve_button.pack_forget()
             self.approve_button.configure(state="disabled")
         now = datetime.now().astimezone().strftime("%d/%m/%Y %H:%M:%S")
         sim_text = f"{result.confidence:.3f}" if result.confidence >= 0 else "—"
@@ -472,7 +484,7 @@ class FaceAttendanceApp:
         self.student_code_label.configure(text="Mã sinh viên: Chưa xác định")
         self.student_class_label.configure(text=f"Lớp đang điểm danh: {self.class_name or '—'}")
         self.student_status_label.configure(
-            text="Khuôn mặt chưa khớp sinh viên trong lớp", fg="#B54708"
+            text="Khuôn mặt chưa khớp sinh viên trong lớp", fg=COLOR_PENDING
         )
         self.student_time_label.configure(text=f"Thời gian quét: {now}  •  Độ khớp: {sim_text}")
 
@@ -491,7 +503,7 @@ class FaceAttendanceApp:
             row_values[0] = index
             self.unknown_table.item(iid, values=row_values)
         self.attendance_tabs.tab(self.unknown_tab,
-                                 text=f"Sinh viên chưa nhận diện ({self.unknown_rows})")
+                                 text=f"Chưa khớp ({self.unknown_rows})")
 
     def _show_no_face(self):
         self._unknown_active_iid = None
@@ -500,12 +512,14 @@ class FaceAttendanceApp:
         self._unknown_embedding = None
         self._unknown_frame = None
         self._lookup_in_progress = False
+        self.lookup_button.pack_forget()
+        self.approve_button.pack_forget()
         self.lookup_button.configure(state="disabled")
         self.approve_button.configure(state="disabled")
         self.student_name_label.configure(text="Đang chờ khuôn mặt")
         self.student_code_label.configure(text="Mã sinh viên: —")
         self.student_class_label.configure(text=f"Lớp đang điểm danh: {self.class_name or '—'}")
-        self.student_status_label.configure(text="Đưa khuôn mặt vào khung hình", fg="#667085")
+        self.student_status_label.configure(text="Đưa khuôn mặt vào khung hình", fg=COLOR_MUTED)
         self.student_time_label.configure(text="Thời gian: —")
 
     def lookup_unknown_student(self):
@@ -552,22 +566,22 @@ class FaceAttendanceApp:
                     text=(f"Có ảnh đã duyệt nhưng độ khớp thấp ({data['confidence']:.3f}; "
                           f"cần ≥ {data['threshold']:.3f}). Hãy nhìn thẳng/gần camera rồi quét lại."
                           f"{refresh_note}"),
-                    fg="#B54708")
+                    fg=COLOR_PENDING)
             elif data.get("reason") == "no_approved_templates":
                 self.student_status_label.configure(
                     text="Không có embedding ảnh đã duyệt dùng được; cần kiểm tra lại ảnh/embedding trên hệ thống.",
-                    fg="#B42318")
+                    fg=COLOR_ERROR)
             elif data.get("reason") == "no_candidates":
                 self.student_status_label.configure(
                     text="Các hồ sơ có ảnh đã duyệt có thể đã thuộc lớp này; không có SV ngoài lớp để gửi yêu cầu.",
-                    fg="#667085")
+                    fg=COLOR_MUTED)
             elif data.get("ambiguous"):
                 self.student_status_label.configure(
                     text=(f"Có nhiều hồ sơ gần giống (điểm cao nhất {data['confidence']:.3f}); "
-                          "không thể tự chọn."), fg="#B54708")
+                          "không thể tự chọn."), fg=COLOR_PENDING)
             else:
                 self.student_status_label.configure(
-                    text="Không có hồ sơ phù hợp; bỏ qua, không thêm sinh viên", fg="#667085")
+                    text="Không có hồ sơ phù hợp; bỏ qua, không thêm sinh viên", fg=COLOR_MUTED)
             return
 
         self._unknown_candidate = data
@@ -578,11 +592,11 @@ class FaceAttendanceApp:
         self.student_class_label.configure(text=f"Lớp hiện tại: {self.class_name or '—'}")
         if int(student["id"]) in self._sent_request_student_ids:
             self.student_status_label.configure(
-                text="Đã gửi thông báo lên web giảng viên; đang chờ duyệt.", fg="#12805C")
+                text="Đã gửi thông báo lên web giảng viên; đang chờ duyệt.", fg=COLOR_SUCCESS)
             self.approve_button.configure(state="disabled")
         else:
             self.student_status_label.configure(
-                text=f"Đã tìm thấy hồ sơ • Độ khớp {data['confidence']:.3f}.", fg="#12805C")
+                text=f"Đã tìm thấy hồ sơ • Độ khớp {data['confidence']:.3f}.", fg=COLOR_SUCCESS)
             self.student_time_label.configure(text="Đang tự gửi yêu cầu lên web giảng viên...")
             self.approve_button.configure(state="disabled", text="Đang gửi yêu cầu...")
             self._queue_student_request(data)
@@ -591,7 +605,7 @@ class FaceAttendanceApp:
         self._lookup_in_progress = False
         state = "normal" if self._unknown_embedding is not None else "disabled"
         self.lookup_button.configure(text="Tìm sinh viên trong toàn hệ thống", state=state)
-        self.student_status_label.configure(text=message[:100], fg="#B42318")
+        self.student_status_label.configure(text=message[:100], fg=COLOR_ERROR)
 
     def send_student_request(self):
         candidate = self._unknown_candidate
@@ -628,7 +642,7 @@ class FaceAttendanceApp:
         self._request_in_progress_ids.discard(student_id)
         self._sent_request_student_ids.add(student_id)
         self.student_status_label.configure(
-            text="Đã gửi thông báo đến giảng viên. Chờ duyệt trên web.", fg="#12805C")
+            text="Đã gửi thông báo đến giảng viên. Chờ duyệt trên web.", fg=COLOR_SUCCESS)
         self.student_time_label.configure(text=f"Yêu cầu #{data.get('request_id', '—')} • chưa điểm danh")
         self.approve_button.configure(text="Đã gửi yêu cầu", state="disabled")
         self.log(f"Đã gửi yêu cầu thêm {student['full_name']} vào lớp {self.class_name}; chờ duyệt web")
@@ -636,8 +650,9 @@ class FaceAttendanceApp:
     def _student_request_failed(self, message):
         if self._unknown_candidate:
             self._request_in_progress_ids.discard(int(self._unknown_candidate["student"]["id"]))
-        self.approve_button.configure(text="Gửi yêu cầu giảng viên thêm vào lớp", state="normal")
-        self.student_status_label.configure(text=message[:100], fg="#B42318")
+        self.approve_button.pack(fill="x", padx=16, pady=(0, 12))
+        self.approve_button.configure(text="Gửi lại yêu cầu thêm vào lớp", state="normal")
+        self.student_status_label.configure(text=message[:100], fg=COLOR_ERROR)
 
     def _api_base(self) -> str:
         global API_BASE
@@ -648,26 +663,6 @@ class FaceAttendanceApp:
         except Exception:
             pass
         return API_BASE
-
-    @staticmethod
-    def _load_camera_status_font():
-        from PIL import ImageFont
-
-        windows_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
-        font_paths = (
-            windows_fonts / "segoeui.ttf",
-            windows_fonts / "arial.ttf",
-            windows_fonts / "tahoma.ttf",
-            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-            Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
-        )
-        for font_path in font_paths:
-            if font_path.is_file():
-                try:
-                    return ImageFont.truetype(str(font_path), 20)
-                except OSError:
-                    continue
-        raise OSError("Không tìm thấy font Unicode để hiển thị tiếng Việt trên camera")
 
     def connect_session(self):
         room = self.room_entry.get().strip()
@@ -681,7 +676,7 @@ class FaceAttendanceApp:
         self._sync_generation += 1
         generation = self._sync_generation
         self._syncing = True
-        self.connect_btn.configure(state="disabled")
+        self.connect_btn.configure(state="disabled", text="Đang đồng bộ…")
         self._set_status("Đang đồng bộ session...", COLOR_PENDING)
         self.student_status_label.configure(text="Đang đồng bộ session...", fg=COLOR_PENDING)
         threading.Thread(
@@ -811,7 +806,7 @@ class FaceAttendanceApp:
         if self._closing or generation != self._sync_generation:
             return
         self._syncing = False
-        self.connect_btn.configure(state="normal")
+        self.connect_btn.configure(state="normal", text="Đồng bộ buổi học")
         short_message = message[:150]
         self._set_status(f"Lỗi đồng bộ: {short_message}", COLOR_ERROR)
         self.student_status_label.configure(text=f"Lỗi đồng bộ: {short_message}", fg=COLOR_ERROR)
@@ -822,7 +817,7 @@ class FaceAttendanceApp:
             return
         data = result["data"]
         self._syncing = False
-        self.connect_btn.configure(state="normal")
+        self.connect_btn.configure(state="normal", text="Đồng bộ buổi học")
         self.session_id = data["session_id"]
         self.room = result["room"]
         self.class_name = data.get("class_name", "")
@@ -843,11 +838,14 @@ class FaceAttendanceApp:
         self._lookup_in_progress = False
         self._sent_request_student_ids.clear()
         self._request_in_progress_ids.clear()
+        self.lookup_button.pack_forget()
+        self.approve_button.pack_forget()
+        self.camera_hint.configure(text="Bật camera để bắt đầu", fg=COLOR_PRIMARY_DARK)
         self.lookup_button.configure(state="disabled", text="Tìm sinh viên trong toàn hệ thống")
         self.approve_button.configure(state="disabled", text="Gửi yêu cầu giảng viên thêm vào lớp")
         for row_id in self.unknown_table.get_children():
             self.unknown_table.delete(row_id)
-        self.attendance_tabs.tab(self.unknown_tab, text="Sinh viên chưa nhận diện (0)")
+        self.attendance_tabs.tab(self.unknown_tab, text="Chưa khớp (0)")
         self.attendance_count_label.configure(text="0")
         self.student_name_label.configure(text="Chưa nhận diện")
         self.student_code_label.configure(text="Mã sinh viên: —")
@@ -869,6 +867,8 @@ class FaceAttendanceApp:
                 self.cap.release()
                 self.cap = None
             self.start_btn.configure(text="Bắt đầu camera")
+            self.video_label.configure(image="", text="Camera chưa bật")
+            self.camera_hint.configure(text="Bật camera để bắt đầu", fg=COLOR_PRIMARY_DARK)
             self.log("Dừng camera")
             return
         # Camera drivers on Windows do not all work with the default backend.
@@ -901,21 +901,20 @@ class FaceAttendanceApp:
         if self.cap is None:
             self.log("Không mở được camera. Kiểm tra quyền truy cập, ứng dụng khác đang dùng camera và thiết bị camera.")
             return
-        try:
-            self.camera_status_font = self._load_camera_status_font()
-        except (ImportError, OSError) as exc:
-            self.cap.release()
-            self.cap = None
-            self.log(f"Không tải được font Unicode cho camera: {exc}")
-            return
         self.running = True
+        self.fps_times.clear()
+        self._metric_frame_count = 0
+        self._metric_latencies_ms.clear()
+        self._metric_fps.clear()
+        self._metric_ram_peak_mb = ram_mb()
+        self._metric_last_log = time.monotonic()
         self.start_btn.configure(text="Dừng camera")
         self.log("Camera ON — AI chạy local (không gửi frame lên server)")
         threading.Thread(target=self._capture_loop, daemon=True).start()
 
     def _capture_loop(self):
         """Luồng hiển thị ≥25 FPS; AI xử lý subsample frames."""
-        from PIL import Image, ImageDraw, ImageTk
+        from PIL import Image, ImageTk
         cap = self.cap
 
         while self.running and cap is not None:
@@ -951,33 +950,25 @@ class FaceAttendanceApp:
             with self._lock:
                 res = self.last_result
 
-            # Banner trạng thái trên toàn khung hình
-            h, w = display.shape[:2]
+            # Hướng dẫn nằm ngoài video để không che khuôn mặt.
             if res is None:
                 status = "Đang quét..."
-                color = (200, 200, 200)
+                tone = COLOR_MUTED
             elif res.is_spoof:
                 status = "TỪ CHỐI - Giả mạo"
-                color = (0, 0, 255)
+                tone = COLOR_ERROR
             elif res.ok:
-                status = f"ĐIỂM DANH OK: {res.full_name or ''}"
-                color = (0, 220, 0)
+                status = "Đã nhận diện khuôn mặt"
+                tone = COLOR_SUCCESS
             else:
                 status = res.message[:50] if res.message else "Không khớp"
-                color = (0, 165, 255)
-
-            # Thanh trạng thái phía trên
-            cv2.rectangle(display, (0, 0), (w, 36), (30, 30, 30), -1)
+                tone = COLOR_PENDING
 
             # Vẽ bbox nếu có
             if res and res.bbox:
                 x1, y1, x2, y2 = [int(v) for v in res.bbox]
-                cv2.rectangle(display, (x1, y1), (x2, y2), color, 2)
-                conf = f"sim={res.confidence:.3f}" if res.confidence else ""
-                cv2.putText(
-                    display, conf, (x1, min(h - 8, y2 + 18)),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA,
-                )
+                bgr = tuple(bytes.fromhex(tone[1:])[::-1])
+                cv2.rectangle(display, (x1, y1), (x2, y2), bgr, 2)
 
             # FPS
             self.fps_times.append(time.perf_counter() - t_frame)
@@ -992,14 +983,27 @@ class FaceAttendanceApp:
 
             rgb = cv2.cvtColor(display, cv2.COLOR_BGR2RGB)
             img = Image.fromarray(rgb)
-            ImageDraw.Draw(img).text(
-                (10, 5), status, font=self.camera_status_font,
-                fill=tuple(reversed(color)),
-            )
             try:
-                self.root.after(0, self._show_frame, img, ImageTk)
+                self.root.after(0, self._show_frame, img, ImageTk, status, tone)
             except Exception:
                 pass
+
+            latency_ms = (time.perf_counter() - t_frame) * 1000
+            fps = 1000 / latency_ms if latency_ms > 0 else 0
+            self._metric_frame_count += 1
+            current_ram_mb = ram_mb()
+            self._metric_ram_peak_mb = max(self._metric_ram_peak_mb, current_ram_mb)
+
+            if self._metric_frame_count > 10:
+                self._metric_latencies_ms.append(latency_ms)
+                self._metric_fps.append(fps)
+                now = time.monotonic()
+                if now - self._metric_last_log >= 1:
+                    print(
+                        f"Latency: {latency_ms:.1f} ms | FPS: {fps:.1f} | "
+                        f"RAM: {current_ram_mb:.1f} MB"
+                    )
+                    self._metric_last_log = now
 
             elapsed = time.perf_counter() - t_frame
             time.sleep(max(0.0, 0.033 - elapsed))
@@ -1007,6 +1011,20 @@ class FaceAttendanceApp:
         # Leave the UI and capture state consistent if the device is unplugged
         # or its driver stops returning frames.
         self.running = False
+        if self._metric_latencies_ms:
+            print(
+                f"Camera summary (skip first 10 frames, n={len(self._metric_latencies_ms)}): "
+                f"Latency mean={np.mean(self._metric_latencies_ms):.1f} ms, "
+                f"p95={np.percentile(self._metric_latencies_ms, 95):.1f} ms | "
+                f"FPS mean={np.mean(self._metric_fps):.1f}, "
+                f"p95={np.percentile(self._metric_fps, 95):.1f} | "
+                f"RAM Peak: {self._metric_ram_peak_mb:.1f} MB"
+            )
+        else:
+            print(
+                "Camera summary unavailable: fewer than 11 frames were captured. "
+                f"RAM Peak: {self._metric_ram_peak_mb:.1f} MB"
+            )
         if self.cap is cap:
             self.cap = None
         if cap is not None:
@@ -1016,8 +1034,44 @@ class FaceAttendanceApp:
         except Exception:
             pass
 
-    def _show_frame(self, img, ImageTk):
+    @staticmethod
+    def _draw_turn_arrow(img, status):
+        """Draw on the RGB preview only, following the current liveness prompt."""
+        from PIL import ImageDraw
+
+        if "sang trái" in status:
+            direction = 1
+        elif "sang phải" in status:
+            direction = -1
+        else:
+            return
+        w, h = img.size
+        size = min(w // 5, h // 3, 144)
+        if size < 24:
+            return
+        # Slide outward once per second, fading at both ends to hide the reset.
+        phase = time.monotonic() % 1.0
+        progress = phase * phase * (3 - 2 * phase)
+        opacity = min(1.0, phase / .18, (1 - phase) / .28)
+        inset = w * .035 + size * .48 * (1 - progress)
+        tip = inset if direction == 1 else w - inset
+        # Mirror the same curved arrow around the center of the preview.
+        points = [(0, 0), (.39, -.34), (.39, -.14), (.62, -.11),
+                  (.82, -.04), (.95, .08), (1, .24), (.84, .14),
+                  (.64, .09), (.39, .09), (.39, .32)]
+        arrow = [(round(tip + direction * x * size), round(h / 2 + y * size))
+                 for x, y in points]
+        draw = ImageDraw.Draw(img, "RGBA")
+        draw.polygon(arrow, fill=(255, 255, 255, round(195 * opacity)),
+                     outline=(21, 24, 33, round(115 * opacity)), width=max(1, size // 54))
+
+    def _show_frame(self, img, ImageTk, status, tone):
+        if not self.running:
+            return
         try:
+            self.camera_hint.configure(text=status, fg=COLOR_TEXT if tone == COLOR_MUTED else tone)
+            img.thumbnail((max(1, self.video_label.winfo_width()), max(1, self.video_label.winfo_height())))
+            self._draw_turn_arrow(img, status)
             imgtk = ImageTk.PhotoImage(image=img)
             self.video_label.imgtk = imgtk
             self.video_label.configure(image=imgtk, text="")
