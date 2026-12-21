@@ -115,7 +115,11 @@ Tên đăng nhập: admin
 Mật khẩu:      admin123
 ```
 
-Ứng dụng chưa có chức năng tự đăng ký tài khoản. Admin đăng nhập và tạo tài khoản cho giảng viên, sinh viên trong mục **Người dùng**. Sau đó:
+Ứng dụng chưa có chức năng tự đăng ký tài khoản. Admin đăng nhập và tạo tài khoản cho giảng viên, sinh viên trong mục **Người dùng**. Để thêm nhiều sinh viên, tải file Excel mẫu tại mục này, điền MSSV, họ tên, tên lớp đã tạo, mật khẩu và chèn ảnh khuôn mặt vào cột **Hình ảnh** trên cùng hàng; sau đó tải file `.xlsx` lên. File Excel tối đa 50 MB; MSSV phải duy nhất, tối đa 500 sinh viên mỗi lần, mật khẩu ít nhất 6 ký tự. Username được tạo tự động bằng MSSV. Ảnh hợp lệ sẽ chờ Admin phê duyệt trước khi dùng để nhận diện.
+
+Admin, giảng viên và sinh viên có thể xem/cập nhật hồ sơ của mình trong mục **Thông tin cá nhân**. Họ tên, email, số điện thoại và mật khẩu có thể thay đổi; username và MSSV (nếu có) được giữ cố định. Username không hiển thị trong hồ sơ của giảng viên và sinh viên.
+
+Sau đó:
 
 1. **Admin:** tạo học phần và lớp học; gán giảng viên và điền mã phòng cho lớp.
 2. **Giảng viên:** thêm sinh viên vào lớp, chọn lớp và mã phòng để mở buổi điểm danh.

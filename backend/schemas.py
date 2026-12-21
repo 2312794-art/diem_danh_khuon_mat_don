@@ -42,6 +42,14 @@ class UserUpdate(BaseModel):
     password: Optional[str] = None
 
 
+class ProfileUpdate(BaseModel):
+    """Fields an authenticated user can change on their own profile."""
+    email: Optional[EmailStr] = None
+    full_name: Optional[str] = None
+    phone: Optional[str] = None
+    password: Optional[str] = Field(default=None, min_length=6)
+
+
 class UserOut(UserBase):
     id: int
     is_active: bool

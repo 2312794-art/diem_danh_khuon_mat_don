@@ -519,6 +519,7 @@
       if (user.role === 'admin') {
         items = [
           ['dashboard', 'Dashboard', renderDashboard],
+          ['profile', 'Thông tin cá nhân', renderMyProfile],
           ['users', 'Người dùng', renderUsers],
           ['courses', 'Học phần', renderCourses],
           ['classes', 'Lớp học', renderClasses],
@@ -528,6 +529,7 @@
       } else if (user.role === 'lecturer') {
         items = [
           ['dashboard', 'Dashboard', renderLecturerDashboard],
+          ['profile', 'Thông tin cá nhân', renderMyProfile],
           ['my-classes', 'Lớp của tôi', renderMyClasses],
           ['attendance', 'Điểm danh', renderAttendance],
           ['enrollment-requests', 'Yêu cầu thêm SV', renderEnrollmentRequests],
@@ -535,6 +537,7 @@
       } else {
         items = [
           ['dashboard', 'Dashboard', renderStudentDashboard],
+          ['profile', 'Thông tin cá nhân', renderMyProfile],
           ['face-upload', 'Cập nhật khuôn mặt', renderFaceUpload],
           ['my-attendance', 'Lịch sử điểm danh', renderMyAttendance],
         ];
@@ -547,6 +550,78 @@
           : '';
         return `<a href="#/${route}" data-route="${route}" onclick="document.querySelectorAll('#sidebar a').forEach(link=>{link.classList.remove('active');link.removeAttribute('aria-current')});this.classList.add('active');this.setAttribute('aria-current','page')" class="sidebar-link w-full text-left px-3 py-2 flex items-center gap-2"><span>${label}</span>${badge}</a>`;
       }).join('');
+    }
+
+    async function renderMyProfile() {
+      const main = document.getElementById('main-content');
+      main.innerHTML = '<div class="card text-sm text-slate-500">Đang tải thông tin cá nhân...</div>';
+      try {
+        const profile = await api('/api/auth/me');
+        user = { ...user, ...profile, role: profile.role };
+        localStorage.setItem('user', JSON.stringify(user));
+      } catch (error) {
+        main.innerHTML = `<p class="card text-sm text-red-700" role="alert">Không tải được thông tin cá nhân: ${escapeHtml(error.message)}</p>`;
+        return;
+      }
+      main.innerHTML = `
+        <h2 class="text-xl font-bold mb-4">Thông tin cá nhân</h2>
+        <form id="profile-form" class="card max-w-2xl space-y-4">
+          ${user.role === 'admin' ? `
+            <label for="profile-username" class="block text-sm font-medium text-slate-600">Tên tài khoản
+              <input id="profile-username" value="${escapeHtml(user.username || '')}" readonly class="mt-1 w-full border rounded px-3 py-2 bg-slate-50" />
+            </label>` : ''}
+          ${user.student_id ? `
+            <label for="profile-student-id" class="block text-sm font-medium text-slate-600">MSSV
+              <input id="profile-student-id" value="${escapeHtml(user.student_id)}" readonly class="mt-1 w-full border rounded px-3 py-2 bg-slate-50" />
+            </label>` : ''}
+          <label for="profile-full-name" class="block text-sm font-medium text-slate-600">Họ tên
+            <input id="profile-full-name" required maxlength="100" value="${escapeHtml(user.full_name || '')}" autocomplete="name" class="mt-1 w-full border rounded px-3 py-2" />
+          </label>
+          <label for="profile-email" class="block text-sm font-medium text-slate-600">Email
+            <input id="profile-email" type="email" required maxlength="100" value="${escapeHtml(user.email || '')}" autocomplete="email" class="mt-1 w-full border rounded px-3 py-2" />
+          </label>
+          <label for="profile-phone" class="block text-sm font-medium text-slate-600">Số điện thoại
+            <input id="profile-phone" type="tel" maxlength="20" value="${escapeHtml(user.phone || '')}" autocomplete="tel" class="mt-1 w-full border rounded px-3 py-2" />
+          </label>
+          <label for="profile-password" class="block text-sm font-medium text-slate-600">Mật khẩu mới
+            <input id="profile-password" type="password" minlength="6" autocomplete="new-password" placeholder="Để trống nếu không đổi" class="mt-1 w-full border rounded px-3 py-2" />
+          </label>
+          <p class="text-xs text-slate-500">Tên tài khoản và MSSV được cố định, không thể chỉnh sửa.</p>
+          <div class="flex flex-wrap items-center gap-3">
+            <button type="submit" class="bg-indigo-600 text-white px-4 py-2 rounded">Lưu thay đổi</button>
+            <p id="profile-status" class="text-sm" role="status" aria-live="polite"></p>
+          </div>
+        </form>`;
+      document.getElementById('profile-form').addEventListener('submit', saveMyProfile);
+    }
+
+    async function saveMyProfile(event) {
+      event.preventDefault();
+      const status = document.getElementById('profile-status');
+      const password = document.getElementById('profile-password').value;
+      const payload = {
+        full_name: document.getElementById('profile-full-name').value,
+        email: document.getElementById('profile-email').value,
+        phone: document.getElementById('profile-phone').value,
+      };
+      if (password) payload.password = password;
+      status.textContent = 'Đang lưu...';
+      status.className = 'text-sm text-slate-500';
+      try {
+        const updated = await api('/api/auth/me', {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        user = { ...user, full_name: updated.full_name, email: updated.email, phone: updated.phone, student_id: updated.student_id };
+        localStorage.setItem('user', JSON.stringify(user));
+        document.getElementById('user-info').textContent = `${user.full_name} (${user.role})`;
+        document.getElementById('profile-password').value = '';
+        status.textContent = 'Đã cập nhật thông tin cá nhân.';
+        status.className = 'text-sm text-emerald-700';
+      } catch (error) {
+        status.textContent = `Không thể lưu: ${error.message}`;
+        status.className = 'text-sm text-red-700';
+      }
     }
 
     // ---------- ADMIN ----------
@@ -629,7 +704,20 @@
     async function renderUsers() {
       const main = document.getElementById('main-content');
       main.innerHTML = `<h2 class="text-xl font-bold mb-4">Quản lý người dùng</h2>
-        <button onclick="showCreateUser()" class="mb-4 bg-indigo-600 text-white px-4 py-2 rounded">Thêm người dùng</button>
+        <div class="mb-4 flex flex-wrap gap-2">
+          <button onclick="showCreateUser()" class="bg-indigo-600 text-white px-4 py-2 rounded">Thêm người dùng</button>
+        <button type="button" onclick="downloadStudentImportTemplate()" class="rounded bg-white px-4 py-2 text-sm font-semibold text-[#6b5fca] border border-[#e6e1f5] hover:bg-[#f8f7fc]">Tải file Excel mẫu</button>
+        </div>
+        <section class="card mb-4">
+          <h3 class="font-semibold mb-2">Thêm danh sách sinh viên từ Excel</h3>
+          <p class="text-sm text-slate-500 mb-3">Dùng file .xlsx mẫu (tối đa 50 MB): MSSV, họ tên, lớp, ảnh khuôn mặt nhúng trong ô Hình ảnh và mật khẩu. Username sẽ được tạo bằng MSSV.</p>
+          <div class="flex flex-col sm:flex-row gap-2">
+            <label for="student-import-file" class="sr-only">Chọn file Excel danh sách sinh viên</label>
+            <input id="student-import-file" type="file" accept=".xlsx" class="min-w-0 flex-1 border rounded px-3 py-2" />
+            <button id="student-import-submit" type="button" onclick="importStudentsFromExcel()" class="bg-indigo-600 text-white px-4 py-2 rounded">Nhập danh sách</button>
+          </div>
+          <div id="student-import-result" class="mt-3 text-sm" role="status" aria-live="polite"></div>
+        </section>
         <div class="card mb-4 grid grid-cols-1 md:grid-cols-3 gap-3">
           <label for="user-search" class="sr-only">Tìm người dùng theo username, họ tên, email hoặc MSSV</label>
           <input id="user-search" type="search" placeholder="Tìm username, họ tên, email, MSSV..." class="border rounded px-3 py-2" />
@@ -656,6 +744,30 @@
       updateList();
     }
 
+    async function downloadStudentImportTemplate() {
+      try {
+        const response = await fetch(`${API}/api/users/import-students/template`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (response.status === 401) {
+          logout();
+          throw new Error('Phiên đăng nhập đã hết hạn.');
+        }
+        if (!response.ok) {
+          const error = await response.json().catch(() => ({}));
+          throw new Error(error.detail || 'Không tải được file Excel mẫu.');
+        }
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'student_import_template.xlsx';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (error) {
+        alert(error.message);
+      }
+    }
+
     function renderUserList(users) {
       const query = document.getElementById('user-search').value.trim().toLocaleLowerCase();
       const role = document.getElementById('user-role-filter').value;
@@ -676,7 +788,7 @@
       }
       document.getElementById('user-list').innerHTML = `
         <table class="w-full text-sm"><thead><tr class="border-b text-left">
-          <th class="py-2">ID</th><th>Username</th><th>Họ tên</th><th>Email</th><th>Role</th><th>MSSV</th><th>Trạng thái</th><th>Thao tác</th>
+          <th class="py-2">ID</th><th>Tên tài khoản</th><th>Họ tên</th><th>Email</th><th>Role</th><th>MSSV</th><th>Trạng thái</th><th>Thao tác</th>
         </tr></thead><tbody>
         ${filteredUsers.map(u => `<tr class="border-b ${u.is_active ? '' : 'bg-gray-50 text-gray-400'}">
           <td class="py-2">${u.id}</td>
@@ -780,7 +892,7 @@
         <div class="grid grid-cols-2 gap-3">
           <label for="eu-email" class="text-sm text-slate-600">Email<input id="eu-email" type="email" autocomplete="email" value="${escapeHtml(u.email || '')}" placeholder="Email" class="mt-1 w-full border rounded px-3 py-2" /></label>
           <label for="eu-fullname" class="text-sm text-slate-600">Họ tên<input id="eu-fullname" autocomplete="name" value="${escapeHtml(u.full_name || '')}" placeholder="Họ tên" class="mt-1 w-full border rounded px-3 py-2" /></label>
-          <label for="eu-studentid" class="text-sm text-slate-600">Mã sinh viên<input id="eu-studentid" value="${escapeHtml(u.student_id || '')}" placeholder="MSSV" class="mt-1 w-full border rounded px-3 py-2" /></label>
+          ${u.student_id ? `<label for="eu-studentid" class="text-sm text-slate-600">MSSV<input id="eu-studentid" value="${escapeHtml(u.student_id)}" readonly class="mt-1 w-full border rounded px-3 py-2 bg-slate-50" /></label>` : ''}
           <label for="eu-phone" class="text-sm text-slate-600">Số điện thoại<input id="eu-phone" type="tel" autocomplete="tel" value="${escapeHtml(u.phone || '')}" placeholder="SĐT" class="mt-1 w-full border rounded px-3 py-2" /></label>
           <div class="relative min-w-0">
             <label for="eu-password" class="sr-only">Mật khẩu mới, để trống nếu không đổi</label><input id="eu-password" type="password" autocomplete="new-password" placeholder="Mật khẩu mới (để trống nếu không đổi)" class="w-full border rounded px-3 py-2 pr-10" />
@@ -823,7 +935,6 @@
         const body = {
           email: document.getElementById('eu-email').value,
           full_name: document.getElementById('eu-fullname').value,
-          student_id: document.getElementById('eu-studentid').value || null,
           phone: document.getElementById('eu-phone').value || null,
           role: document.getElementById('eu-role').value,
         };
@@ -833,6 +944,64 @@
         alert('Đã cập nhật');
         renderUsers();
       } catch (e) { alert(e.message); }
+    }
+
+    async function importStudentsFromExcel() {
+      const input = document.getElementById('student-import-file');
+      const result = document.getElementById('student-import-result');
+      const button = document.getElementById('student-import-submit');
+      const file = input.files && input.files[0];
+      if (!file) {
+        result.textContent = 'Hãy chọn file Excel .xlsx trước khi nhập.';
+        result.className = 'mt-3 text-sm text-red-700';
+        return;
+      }
+      const formData = new FormData();
+      formData.append('file', file);
+      button.disabled = true;
+      button.textContent = 'Đang nhập...';
+      result.textContent = 'Đang kiểm tra dữ liệu và ảnh khuôn mặt...';
+      result.className = 'mt-3 text-sm text-slate-500';
+      try {
+        const response = await fetch(`${API}/api/users/import-students`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: formData,
+        });
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 401) {
+          logout();
+          throw new Error('Phiên đăng nhập đã hết hạn.');
+        }
+        if (!response.ok) throw new Error(data.detail || response.statusText || 'Nhập Excel thất bại.');
+        const errors = Array.isArray(data.errors) ? data.errors : [];
+        const importedCount = Number(data.imported_count) || 0;
+        const report = `
+          <p class="font-semibold ${errors.length ? 'text-amber-700' : 'text-emerald-700'}">Đã thêm ${importedCount} sinh viên; ${errors.length} dòng lỗi.</p>
+          ${errors.length ? `<ul class="mt-2 list-disc pl-5 text-red-700">${errors.map(item => `<li>Dòng ${Number(item.row) || '-'}${item.mssv ? ` (MSSV ${escapeHtml(item.mssv)})` : ''}: ${escapeHtml(item.error || 'Dữ liệu không hợp lệ')}</li>`).join('')}</ul>` : ''}
+          <p class="mt-1 text-slate-500">Ảnh được tạo ở trạng thái chờ Admin phê duyệt khuôn mặt.</p>`;
+        input.value = '';
+        let refreshMessage = '';
+        try {
+          await renderUsers();
+        } catch (error) {
+          refreshMessage = `<p class="mt-1 text-amber-700">Danh sách chưa tải lại được: ${escapeHtml(error.message)}</p>`;
+        }
+        const refreshedResult = document.getElementById('student-import-result');
+        if (refreshedResult) {
+          refreshedResult.innerHTML = report + refreshMessage;
+          refreshedResult.className = 'mt-3 text-sm';
+        }
+      } catch (error) {
+        result.textContent = `Không thể nhập danh sách: ${error.message}`;
+        result.className = 'mt-3 text-sm text-red-700';
+      } finally {
+        const currentButton = document.getElementById('student-import-submit');
+        if (currentButton) {
+          currentButton.disabled = false;
+          currentButton.textContent = 'Nhập danh sách';
+        }
+      }
     }
 
     async function deactivateUser(id) {
@@ -1515,7 +1684,6 @@
                   <th class="px-3 py-3">STT</th>
                   <th class="px-3 py-3">Họ tên</th>
                   <th class="px-3 py-3">MSSV</th>
-                  <th class="px-3 py-3">Tài khoản</th>
                   <th class="px-3 py-3 text-right">Thao tác</th>
                 </tr>
               </thead>
@@ -1526,7 +1694,6 @@
                     <td class="px-3 py-3 text-slate-500">${index + 1}</td>
                     <td class="px-3 py-3 font-medium text-[#322d52]">${escapeHtml(student.full_name || 'Chưa có tên')}</td>
                     <td class="px-3 py-3">${escapeHtml(student.student_id || 'Chưa có MSSV')}</td>
-                    <td class="px-3 py-3 text-slate-500">${escapeHtml(student.username || '-')}</td>
                     <td class="px-3 py-3 text-right">
                       <button type="button"
                               onclick="removeClassStudent(${Number(enrollment.id)}, this.dataset.studentName)"
@@ -1604,7 +1771,7 @@
         }
         select.innerHTML = availableStudents.map(student => `
           <option value="${Number(student.id)}">
-            ${escapeHtml(student.full_name)} - ${escapeHtml(student.student_id || student.username)}
+           ${escapeHtml(student.full_name)} - ${escapeHtml(student.student_id || 'Chưa có MSSV')}
           </option>`).join('');
         select.disabled = false;
         submit.disabled = false;

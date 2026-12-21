@@ -7,12 +7,16 @@ from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime, timezone
+import unicodedata
 import os
+import posixpath
 import shutil
 import threading
 import time
 from io import BytesIO
 from pathlib import Path
+from xml.etree import ElementTree as ET
+from zipfile import BadZipFile, ZipFile
 
 from database import (
     get_db, init_db, User, UserRole, Course, Class, Enrollment,
@@ -27,6 +31,10 @@ from face_utils import (
     SFACE_PATH, YUNET_PATH, ANTISPOOF_PATH,
 )
 import numpy as np
+from openpyxl import Workbook, load_workbook
+from openpyxl.comments import Comment
+from openpyxl.utils.cell import column_index_from_string, coordinate_from_string
+from PIL import Image as PILImage
 
 # Keep cross-system lookup aligned with the desktop SFace matcher. A lecturer
 # still reviews every request before the student is enrolled.
@@ -34,6 +42,7 @@ DESKTOP_LOOKUP_THRESHOLD = 0.28
 DESKTOP_LOOKUP_MARGIN = 0.06
 ATTENDANCE_LATE_AFTER_SECONDS = 15 * 60
 DESKTOP_HEARTBEAT_TTL_SECONDS = 30
+MAX_STUDENT_IMPORT_FILE_BYTES = 50 * 1024 * 1024
 _desktop_heartbeats = {}
 _desktop_heartbeat_lock = threading.Lock()
 
@@ -162,6 +171,34 @@ def me(current_user: User = Depends(auth.get_current_user)):
     return current_user
 
 
+@app.put("/api/auth/me", response_model=schemas.UserOut)
+def update_my_profile(
+    data: schemas.ProfileUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(auth.get_current_user),
+):
+    payload = data.model_dump(exclude_unset=True)
+    if "email" in payload:
+        email = (payload["email"] or "").strip()
+        if not email:
+            raise HTTPException(400, "Email không được để trống")
+        if db.query(User).filter(User.email == email, User.id != current_user.id).first():
+            raise HTTPException(400, "Email đã tồn tại")
+        current_user.email = email
+    if "full_name" in payload:
+        full_name = (payload["full_name"] or "").strip()
+        if not full_name:
+            raise HTTPException(400, "Họ tên không được để trống")
+        current_user.full_name = full_name
+    if "phone" in payload:
+        current_user.phone = (payload["phone"] or "").strip() or None
+    if payload.get("password"):
+        current_user.hashed_password = auth.get_password_hash(payload["password"])
+    db.commit()
+    db.refresh(current_user)
+    return current_user
+
+
 # ==================== USERS (Admin) ====================
 @app.get("/api/users", response_model=List[schemas.UserOut])
 def list_users(
@@ -207,6 +244,406 @@ def create_user(
     return user
 
 
+def extract_in_cell_images(content: bytes, sheet_name: str, image_column: int):
+    """Resolve Excel 365 in-cell images through the XLSX rich-value metadata."""
+    namespaces = {
+        "main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+        "relationships": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+        "package": "http://schemas.openxmlformats.org/package/2006/relationships",
+        "rich_value": "http://schemas.microsoft.com/office/spreadsheetml/2017/richdata",
+        "rich_value_relationship": "http://schemas.microsoft.com/office/spreadsheetml/2022/richvaluerel",
+    }
+
+    try:
+        with ZipFile(BytesIO(content)) as archive:
+            parts = set(archive.namelist())
+            required_parts = {
+                "xl/workbook.xml",
+                "xl/_rels/workbook.xml.rels",
+                "xl/metadata.xml",
+                "xl/richData/rdrichvalue.xml",
+                "xl/richData/rdrichvaluestructure.xml",
+                "xl/richData/richValueRel.xml",
+                "xl/richData/_rels/richValueRel.xml.rels",
+            }
+            if not required_parts.issubset(parts):
+                return {}
+
+            workbook_xml = ET.fromstring(archive.read("xl/workbook.xml"))
+            workbook_rels = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+            relationship_targets = {
+                relationship.get("Id"): relationship.get("Target")
+                for relationship in workbook_rels.findall("package:Relationship", namespaces)
+            }
+            sheet_node = next(
+                (
+                    item
+                    for item in workbook_xml.findall("main:sheets/main:sheet", namespaces)
+                    if item.get("name") == sheet_name
+                ),
+                None,
+            )
+            if sheet_node is None:
+                return {}
+            sheet_target = relationship_targets.get(
+                sheet_node.get("{%s}id" % namespaces["relationships"])
+            )
+            if not sheet_target:
+                return {}
+            sheet_path = (
+                sheet_target.lstrip("/")
+                if sheet_target.startswith("/")
+                else posixpath.normpath(posixpath.join("xl", sheet_target))
+            )
+            if sheet_path not in parts:
+                return {}
+
+            metadata = ET.fromstring(archive.read("xl/metadata.xml"))
+            metadata_types = metadata.find("main:metadataTypes", namespaces)
+            value_metadata = metadata.find("main:valueMetadata", namespaces)
+            if metadata_types is None or value_metadata is None:
+                return {}
+            rich_value_type = next(
+                (
+                    index
+                    for index, item in enumerate(
+                        metadata_types.findall("main:metadataType", namespaces),
+                        start=1,
+                    )
+                    if item.get("name") == "XLRICHVALUE"
+                ),
+                None,
+            )
+            if rich_value_type is None:
+                return {}
+
+            rich_metadata = next(
+                (
+                    item
+                    for item in metadata.findall("main:futureMetadata", namespaces)
+                    if item.get("name") == "XLRICHVALUE"
+                ),
+                None,
+            )
+            if rich_metadata is None:
+                return {}
+            rich_metadata_records = rich_metadata.findall("main:bk", namespaces)
+            value_metadata_records = value_metadata.findall("main:bk", namespaces)
+
+            worksheet = ET.fromstring(archive.read(sheet_path))
+            cell_metadata = {}
+            for cell in worksheet.findall(".//main:sheetData/main:row/main:c", namespaces):
+                coordinate = cell.get("r")
+                if not coordinate:
+                    continue
+                column_name, row_number = coordinate_from_string(coordinate)
+                if column_index_from_string(column_name) == image_column and cell.get("vm"):
+                    cell_metadata[row_number] = cell.get("vm")
+
+            if not cell_metadata:
+                return {}
+
+            rich_value_data = ET.fromstring(archive.read("xl/richData/rdrichvalue.xml"))
+            rich_value_records = rich_value_data.findall("rich_value:rv", namespaces)
+            rich_value_structures = ET.fromstring(
+                archive.read("xl/richData/rdrichvaluestructure.xml")
+            ).findall("rich_value:s", namespaces)
+            rich_value_relationships = ET.fromstring(
+                archive.read("xl/richData/richValueRel.xml")
+            ).findall("rich_value_relationship:rel", namespaces)
+            image_relationships = ET.fromstring(
+                archive.read("xl/richData/_rels/richValueRel.xml.rels")
+            ).findall("package:Relationship", namespaces)
+            image_targets = {
+                relationship.get("Id"): relationship.get("Target")
+                for relationship in image_relationships
+                if relationship.get("TargetMode") != "External"
+                and (relationship.get("Type") or "").endswith("/image")
+            }
+
+            images_by_row = {}
+            for row_number, vm in cell_metadata.items():
+                metadata_index = int(vm) - 1
+                if metadata_index < 0 or metadata_index >= len(value_metadata_records):
+                    continue
+                value_record = value_metadata_records[metadata_index]
+                rich_reference = next(
+                    (
+                        item
+                        for item in value_record.findall("main:rc", namespaces)
+                        if item.get("t") == str(rich_value_type)
+                    ),
+                    None,
+                )
+                if rich_reference is None:
+                    continue
+                rich_metadata_index = int(rich_reference.get("v", "-1"))
+                if rich_metadata_index < 0 or rich_metadata_index >= len(rich_metadata_records):
+                    continue
+                rich_value_reference = rich_metadata_records[rich_metadata_index].find(
+                    ".//rich_value:rvb", namespaces
+                )
+                if rich_value_reference is None:
+                    continue
+                rich_value_index = int(rich_value_reference.get("i", "-1"))
+                if rich_value_index < 0 or rich_value_index >= len(rich_value_records):
+                    continue
+
+                rich_value = rich_value_records[rich_value_index]
+                structure_index = int(rich_value.get("s", "-1"))
+                if structure_index < 0 or structure_index >= len(rich_value_structures):
+                    continue
+                structure = rich_value_structures[structure_index]
+                if structure.get("t") != "_localImage":
+                    continue
+                keys = structure.findall("rich_value:k", namespaces)
+                identifier_index = next(
+                    (
+                        index
+                        for index, key in enumerate(keys)
+                        if key.get("n") == "_rvRel:LocalImageIdentifier"
+                    ),
+                    None,
+                )
+                values = rich_value.findall("rich_value:v", namespaces)
+                if identifier_index is None or identifier_index >= len(values):
+                    continue
+                image_index = int(values[identifier_index].text or "-1")
+                if image_index < 0 or image_index >= len(rich_value_relationships):
+                    continue
+
+                relationship_id = rich_value_relationships[image_index].get(
+                    "{%s}id" % namespaces["relationships"]
+                )
+                image_target = image_targets.get(relationship_id)
+                if not image_target:
+                    continue
+                image_path = posixpath.normpath(
+                    posixpath.join("xl/richData", image_target)
+                )
+                if not image_path.startswith("xl/media/") or image_path not in parts:
+                    continue
+                image_bytes = archive.read(image_path)
+                if row_number in images_by_row:
+                    images_by_row[row_number] = None
+                else:
+                    images_by_row[row_number] = image_bytes
+
+            return images_by_row
+    except (BadZipFile, ET.ParseError, ValueError, TypeError) as exc:
+        raise ValueError("Không đọc được ảnh nhúng trong file Excel") from exc
+
+
+@app.get("/api/users/import-students/template")
+def student_import_template(
+    current_user: User = Depends(auth.require_role(UserRole.ADMIN)),
+):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Sinh vien"
+    sheet.append(["MSSV", "Họ tên", "Lớp", "Hình ảnh", "Mật khẩu"])
+    for row in range(2, 502):
+        sheet.cell(row=row, column=1).number_format = "@"
+    sheet["D1"].comment = Comment(
+        "Chèn một ảnh khuôn mặt vào ô cột này trên đúng hàng sinh viên. Ảnh sẽ ở trạng thái chờ Admin duyệt.",
+        "Face Attendance",
+    )
+    for column, width in {"A": 18, "B": 28, "C": 20, "D": 24, "E": 22}.items():
+        sheet.column_dimensions[column].width = width
+    sheet.freeze_panes = "A2"
+    instructions = workbook.create_sheet("Huong dan")
+    instructions.append(["Hướng dẫn nhập danh sách sinh viên"])
+    instructions.append(["Điền mỗi sinh viên trên một hàng theo các cột trong sheet Sinh vien."])
+    instructions.append(["MSSV phải là duy nhất; nên đặt định dạng ô là Text để giữ số 0 đầu mã."])
+    instructions.append(["Lớp phải trùng chính xác với tên lớp đã tạo trong hệ thống."])
+    instructions.append(["Chèn một ảnh JPG/PNG vào ô cột Hình ảnh tương ứng trên cùng hàng."])
+    instructions.append(["Mật khẩu tối thiểu 6 ký tự. Tài khoản được tạo với username bằng MSSV."])
+    instructions.append(["Ảnh hợp lệ sẽ được gửi vào hàng chờ phê duyệt khuôn mặt của Admin."])
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=student_import_template.xlsx"},
+    )
+
+
+@app.post("/api/users/import-students")
+def import_students_from_excel(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(auth.require_role(UserRole.ADMIN)),
+):
+    if Path(file.filename or "").suffix.lower() != ".xlsx":
+        raise HTTPException(400, "Chỉ hỗ trợ file Excel .xlsx")
+    content = file.file.read(MAX_STUDENT_IMPORT_FILE_BYTES + 1)
+    if len(content) > MAX_STUDENT_IMPORT_FILE_BYTES:
+        raise HTTPException(413, "File Excel vượt quá 50 MB")
+    try:
+        workbook = load_workbook(BytesIO(content), data_only=True)
+    except Exception as exc:
+        raise HTTPException(400, "Không đọc được file Excel .xlsx") from exc
+    sheet = workbook["Sinh vien"] if "Sinh vien" in workbook.sheetnames else workbook.active
+
+    def normalize_header(value):
+        value = str(value or "").strip().lower().replace("đ", "d")
+        return "".join(ch for ch in unicodedata.normalize("NFD", value) if unicodedata.category(ch) != "Mn")
+
+    aliases = {
+        "mssv": {"mssv", "ma sinh vien"},
+        "full_name": {"ho ten", "hoten", "full name"},
+        "class_name": {"lop", "ten lop", "class"},
+        "image": {"hinh anh", "anh sinh vien", "image"},
+        "password": {"mat khau", "password"},
+    }
+    column_labels = {
+        "mssv": "MSSV",
+        "full_name": "Họ tên",
+        "class_name": "Lớp",
+        "image": "Hình ảnh",
+        "password": "Mật khẩu",
+    }
+    header_values = {normalize_header(cell.value): index for index, cell in enumerate(sheet[1], start=1)}
+    columns = {}
+    for key, choices in aliases.items():
+        columns[key] = next((header_values[name] for name in choices if name in header_values), None)
+    missing = [column_labels[key] for key, index in columns.items() if index is None]
+    if missing:
+        raise HTTPException(400, f"Thiếu cột bắt buộc: {', '.join(missing)}")
+    if sheet.max_row > 1001:
+        raise HTTPException(400, "File vượt quá giới hạn 1000 hàng")
+
+    images_by_row = {}
+    for image in getattr(sheet, "_images", []):
+        anchor = getattr(image, "anchor", None)
+        origin = getattr(anchor, "_from", None)
+        if origin is None or origin.col + 1 != columns["image"]:
+            continue
+        row_number = origin.row + 1
+        if row_number in images_by_row:
+            images_by_row[row_number] = None
+        else:
+            try:
+                images_by_row[row_number] = image._data()
+            except Exception:
+                images_by_row[row_number] = None
+
+    for row_number, image_bytes in extract_in_cell_images(content, sheet.title, columns["image"]).items():
+        if row_number in images_by_row:
+            images_by_row[row_number] = None
+        else:
+            images_by_row[row_number] = image_bytes
+
+    errors = []
+    imported = []
+    class_cache = {}
+    class_counts = {}
+    data_rows = []
+    for row_number in range(2, sheet.max_row + 1):
+        values = {key: sheet.cell(row_number, column).value for key, column in columns.items()}
+        if all(value is None or str(value).strip() == "" for value in values.values()) and row_number not in images_by_row:
+            continue
+        data_rows.append((row_number, values))
+    if len(data_rows) > 500:
+        raise HTTPException(400, "Mỗi lần chỉ nhập tối đa 500 sinh viên")
+
+    for row_number, values in data_rows:
+        student_id = str(values["mssv"] or "").strip()
+        if isinstance(values["mssv"], float) and values["mssv"].is_integer():
+            student_id = str(int(values["mssv"]))
+        full_name = str(values["full_name"] or "").strip()
+        class_name = str(values["class_name"] or "").strip()
+        password = str(values["password"] or "")
+        image_bytes = images_by_row.get(row_number)
+        reason = None
+        if not student_id or len(student_id) > 20:
+            reason = "MSSV trống hoặc dài quá 20 ký tự"
+        elif not full_name:
+            reason = "Thiếu họ tên"
+        elif not class_name:
+            reason = "Thiếu lớp"
+        elif len(password) < 6:
+            reason = "Mật khẩu phải có ít nhất 6 ký tự"
+        elif image_bytes is None:
+            reason = "Thiếu ảnh nhúng trong ô Hình ảnh hoặc có nhiều ảnh trên cùng hàng"
+        elif db.query(User).filter((User.username == student_id) | (User.student_id == student_id)).first():
+            reason = "MSSV hoặc tên tài khoản đã tồn tại"
+        if reason:
+            errors.append({"row": row_number, "mssv": student_id, "error": reason})
+            continue
+
+        if class_name not in class_cache:
+            class_cache[class_name] = db.query(Class).filter(Class.name == class_name, Class.is_active == True).first()
+        class_obj = class_cache[class_name]
+        if not class_obj:
+            errors.append({"row": row_number, "mssv": student_id, "error": f"Không tìm thấy lớp đang hoạt động '{class_name}'"})
+            continue
+        if class_obj.id not in class_counts:
+            class_counts[class_obj.id] = db.query(Enrollment).filter(Enrollment.class_id == class_obj.id).count()
+        current_count = class_counts[class_obj.id]
+        if current_count >= class_obj.max_students:
+            errors.append({"row": row_number, "mssv": student_id, "error": f"Lớp '{class_name}' đã đủ sĩ số"})
+            continue
+
+        try:
+            with PILImage.open(BytesIO(image_bytes)) as image_probe:
+                if image_probe.width * image_probe.height > 16_000_000:
+                    raise ValueError("Ảnh vượt quá 16 megapixel")
+            image_bgr = load_image_bgr_from_bytes(image_bytes)
+            if image_bgr is None:
+                raise ValueError("Không đọc được ảnh; dùng JPG hoặc PNG")
+            extracted = extract_embedding(image_bgr)
+            if extracted is None:
+                raise ValueError("Không tìm thấy khuôn mặt trong ảnh")
+            embedding, face_info = extracted
+            if not anti_spoof_model_available():
+                raise ValueError("Model anti-spoof chưa sẵn sàng")
+            is_real, _ = check_anti_spoof(image_bgr, face_info.get("bbox"))
+            if not is_real:
+                raise ValueError("Ảnh không vượt qua kiểm tra khuôn mặt thật")
+        except Exception as exc:
+            errors.append({"row": row_number, "mssv": student_id, "error": str(exc)[:180]})
+            continue
+
+        saved_path = None
+        try:
+            email = f"{student_id}@student.local"
+            if db.query(User).filter(User.email == email).first():
+                raise ValueError("Email nội bộ tạo từ MSSV đã tồn tại; vui lòng sửa email của tài khoản đó")
+            user = User(
+                username=student_id,
+                student_id=student_id,
+                email=email,
+                full_name=full_name,
+                role=UserRole.STUDENT,
+                hashed_password=auth.get_password_hash(password),
+            )
+            db.add(user)
+            db.flush()
+            timestamp = datetime.now().strftime("%Y%m%d%H%M%S%f")
+            saved_path = save_image(image_bgr, "faces", f"user_{user.id}_{timestamp}.jpg")
+            db.add(Enrollment(student_id=user.id, class_id=class_obj.id))
+            db.add(FaceData(
+                user_id=user.id,
+                embedding=embedding_to_bytes(embedding),
+                image_path=saved_path,
+                status=FaceDataStatus.PENDING,
+                note="Được nhập từ file Excel; chờ Admin duyệt",
+            ))
+            db.commit()
+            imported.append({"row": row_number, "mssv": student_id, "class_name": class_name, "face_status": "pending"})
+            class_counts[class_obj.id] = current_count + 1
+        except Exception as exc:
+            db.rollback()
+            if saved_path:
+                (Path(__file__).resolve().parent.parent / saved_path).unlink(missing_ok=True)
+            errors.append({"row": row_number, "mssv": student_id, "error": str(exc)[:180]})
+
+    workbook.close()
+    return {"imported_count": len(imported), "error_count": len(errors), "imported": imported, "errors": errors}
+
+
 @app.put("/api/users/{user_id}", response_model=schemas.UserOut)
 def update_user(
     user_id: int,
@@ -224,7 +661,10 @@ def update_user(
             raise HTTPException(400, "Không thể vô hiệu hóa admin mặc định")
         if "role" in payload and payload["role"] not in (None, UserRole.ADMIN, "admin"):
             raise HTTPException(400, "Không thể đổi role admin mặc định")
-    for field, value in data.model_dump(exclude_unset=True).items():
+    payload = data.model_dump(exclude_unset=True)
+    if "student_id" in payload and payload["student_id"] != user.student_id:
+        raise HTTPException(400, "Không thể thay đổi MSSV")
+    for field, value in payload.items():
         if field == "password":
             if value:
                 user.hashed_password = auth.get_password_hash(value)
