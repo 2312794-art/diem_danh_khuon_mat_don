@@ -44,6 +44,13 @@ try:
 except Exception:
     _host = "pc"
 DEVICE_INFO = f"edge-{_host}"
+COLOR_PRIMARY = "#7767E8"
+COLOR_PRIMARY_DARK = "#5E50C9"
+COLOR_TEXT = "#322D52"
+COLOR_MUTED = "#77718E"
+COLOR_SUCCESS = "#15805D"
+COLOR_ERROR = "#B42318"
+COLOR_PENDING = "#B54708"
 # Xử lý nhận diện mỗi N frame để giữ ≥25 FPS hiển thị
 PROCESS_EVERY_N_FRAMES = 2
 MATCH_COOLDOWN_SEC = 2.0  # tránh điểm danh trùng liên tục cùng người
@@ -53,13 +60,13 @@ class FaceAttendanceApp:
     def __init__(self):
         if USE_CTK:
             ctk.set_appearance_mode("light")
-            ctk.set_default_color_theme("blue")
+            ctk.set_default_color_theme(str(Path(__file__).resolve().with_name("lavender.json")))
             self.root = ctk.CTk()
         else:
             self.root = ctk.Tk()
         self.root.title("AI Edge — Điểm danh Gương mặt")
-        self.root.geometry("1120x720")
-        self.root.minsize(900, 600)
+        self.root.geometry("1120x760")
+        self.root.minsize(900, 720)
         if USE_CTK:
             self.root.configure(fg_color="#F3F1FD")
 
@@ -92,10 +99,33 @@ class FaceAttendanceApp:
         self._active_liveness = ActiveLiveness()
         self._lock = threading.Lock()
         self._ui_thread_id = threading.get_ident()
+        self._sync_generation = 0
+        self._syncing = False
+        self._closing = False
+        self._heartbeat_stop = threading.Event()
+        self._heartbeat_api_base = API_BASE
 
         self._build_ui()
+        threading.Thread(target=self._heartbeat_loop, daemon=True).start()
         # Cold-start models trên thread phụ
         threading.Thread(target=self._cold_start, daemon=True).start()
+
+    def _camera_status(self):
+        if not HAS_CV2:
+            return "unavailable"
+        return "running" if self.running else "stopped"
+
+    def _heartbeat_loop(self):
+        while not self._heartbeat_stop.is_set():
+            try:
+                requests.post(
+                    f"{self._heartbeat_api_base}/api/desktop/heartbeat",
+                    json={"station_id": DEVICE_INFO, "camera_status": self._camera_status()},
+                    timeout=2,
+                )
+            except requests.RequestException:
+                pass
+            self._heartbeat_stop.wait(12)
 
     def _cold_start(self):
         try:
@@ -106,67 +136,85 @@ class FaceAttendanceApp:
 
     def _build_ui(self):
         if USE_CTK:
-            header = ctk.CTkFrame(self.root, fg_color="#FFFFFF", corner_radius=16)
+            header = ctk.CTkFrame(self.root, fg_color="#FFFFFF", corner_radius=14)
         else:
             header = ctk.Frame(self.root, bg="#FFFFFF")
         header.pack(fill="x", padx=16, pady=(14, 8))
 
+        title_row = ctk.CTkFrame(header, fg_color="transparent") if USE_CTK else ctk.Frame(header, bg="#FFFFFF")
+        title_row.pack(fill="x", padx=12, pady=(4, 0))
         if USE_CTK:
-            ctk.CTkLabel(header, text="▣", text_color="#7565E5",
+            ctk.CTkLabel(title_row, text="▣", text_color=COLOR_PRIMARY,
                          font=("", 26, "bold")).pack(side="left", padx=(16, 8), pady=10)
-            title_box = ctk.CTkFrame(header, fg_color="transparent")
+            title_box = ctk.CTkFrame(title_row, fg_color="transparent")
             title_box.pack(side="left", pady=7)
             ctk.CTkLabel(title_box, text="Face Attendance",
-                         text_color="#332D52", font=("", 16, "bold")).pack(anchor="w")
+                         text_color=COLOR_TEXT, font=("", 16, "bold")).pack(anchor="w")
             ctk.CTkLabel(title_box, text="SMART CLASSROOM • EDGE DEVICE",
-                         text_color="#9892AE", font=("", 9)).pack(anchor="w")
-        top = ctk.CTkFrame(header, fg_color="transparent") if USE_CTK else ctk.Frame(header, bg="#FFFFFF")
-        top.pack(side="left", fill="x", expand=True, padx=(22, 10), pady=8)
+                         text_color=COLOR_MUTED, font=("", 9)).pack(anchor="w")
+        else:
+            title_box = tk.Frame(title_row, bg="#FFFFFF")
+            title_box.pack(side="left", padx=(10, 0), pady=7)
+            tk.Label(title_box, text="Face Attendance", fg=COLOR_TEXT, bg="#FFFFFF",
+                     font=("Segoe UI", 16, "bold")).pack(anchor="w")
+            tk.Label(title_box, text="SMART CLASSROOM • EDGE DEVICE", fg=COLOR_MUTED,
+                     bg="#FFFFFF", font=("Segoe UI", 9)).pack(anchor="w")
 
-        def L(t):
-            return ctk.CTkLabel(top, text=t, text_color="#77718E") if USE_CTK else ctk.Label(top, text=t, fg="#77718E", bg="#FFFFFF")
+        controls = ctk.CTkFrame(header, fg_color="transparent") if USE_CTK else tk.Frame(header, bg="#FFFFFF")
+        controls.pack(fill="x", padx=14, pady=(2, 12))
+        row_inputs = ctk.CTkFrame(controls, fg_color="transparent") if USE_CTK else tk.Frame(controls, bg="#FFFFFF")
+        row_inputs.pack(fill="x", pady=(0, 6))
+        row_actions = ctk.CTkFrame(controls, fg_color="transparent") if USE_CTK else tk.Frame(controls, bg="#FFFFFF")
+        row_actions.pack(fill="x")
 
-        def E(w=100):
-            return ctk.CTkEntry(top, width=w, height=34, corner_radius=9,
-                                fg_color="#F8F7FC", border_color="#E4E0F4",
-                                text_color="#332D52") if USE_CTK else ctk.Entry(top, width=12)
+        def L(parent, text):
+            return ctk.CTkLabel(parent, text=text, text_color=COLOR_MUTED) if USE_CTK else tk.Label(parent, text=text, fg=COLOR_MUTED, bg="#FFFFFF")
 
-        def B(text, cmd, **kw):
+        def E(parent, width):
+            return ctk.CTkEntry(parent, width=width, height=34, corner_radius=8,
+                                fg_color="#F8F7FC", border_color="#D8D2F1",
+                                text_color=COLOR_TEXT) if USE_CTK else tk.Entry(parent, width=max(12, width // 9))
+
+        def B(parent, text, cmd):
             if USE_CTK:
-                return ctk.CTkButton(top, text=text, command=cmd, height=34,
-                                     corner_radius=9, fg_color="#7565E5",
-                                     hover_color="#5F50CA", **kw)
-            return ctk.Button(top, text=text, command=cmd)
+                return ctk.CTkButton(parent, text=text, command=cmd, height=34,
+                                     corner_radius=8, fg_color=COLOR_PRIMARY,
+                                     hover_color=COLOR_PRIMARY_DARK, text_color="#FFFFFF")
+            return tk.Button(parent, text=text, command=cmd, fg="#FFFFFF", bg=COLOR_PRIMARY,
+                             activebackground=COLOR_PRIMARY_DARK, activeforeground="#FFFFFF",
+                             relief="flat", padx=12, pady=6)
 
-        L("API:").pack(side="left", padx=2)
-        self.api_entry = E(180)
-        self.api_entry.pack(side="left", padx=2)
+        row_inputs.grid_columnconfigure(1, weight=1)
+        L(row_inputs, "API").grid(row=0, column=0, sticky="w", padx=(2, 6))
+        self.api_entry = E(row_inputs, 180)
+        self.api_entry.grid(row=0, column=1, sticky="ew", padx=(0, 14))
         try:
             self.api_entry.insert(0, API_BASE)
         except Exception:
             pass
-        L("Phòng:").pack(side="left", padx=4)
-        self.room_entry = E(100)
-        self.room_entry.pack(side="left", padx=4)
-        self.connect_btn = B("Đồng bộ session", self.connect_session)
-        self.connect_btn.pack(side="left", padx=6)
-        self.start_btn = B("Bắt đầu camera", self.toggle_camera)
-        if USE_CTK:
-            self.start_btn.configure(state="disabled")
-        else:
-            self.start_btn.configure(state="disabled")
-        self.start_btn.pack(side="left", padx=4)
-        self.status_label = L("● Chưa kết nối")
-        self.status_label.pack(side="left", padx=12)
-        self.fps_label = L("FPS: — | Latency: —")
-        self.fps_label.pack(side="right", padx=8)
+        L(row_inputs, "Phòng").grid(row=0, column=2, sticky="w", padx=(0, 6))
+        self.room_entry = E(row_inputs, 110)
+        self.room_entry.grid(row=0, column=3, sticky="ew", padx=(0, 2))
+        row_inputs.grid_columnconfigure(3, weight=0, minsize=110)
+
+        self.connect_btn = B(row_actions, "Đồng bộ session", self.connect_session)
+        self.connect_btn.pack(side="left", padx=(0, 8))
+        self.start_btn = B(row_actions, "Bắt đầu camera", self.toggle_camera)
+        self.start_btn.configure(state="disabled")
+        self.start_btn.pack(side="left", padx=(0, 12))
+        self.status_label = L(row_actions, "● Chưa kết nối")
+        self.status_label.pack(side="left", fill="x", expand=True, padx=2)
+        self.fps_label = L(row_actions, "FPS: — | Latency: —")
+        self.fps_label.pack(side="right", padx=(8, 2))
 
         body = tk.Frame(self.root, bg="#F3F1FD")
         body.pack(fill="both", expand=True, padx=16, pady=(4, 16))
+        body.grid_columnconfigure(0, weight=1)
+        body.grid_rowconfigure(0, weight=3, minsize=340)
+        body.grid_rowconfigure(1, weight=2, minsize=170)
 
-        top_row = tk.Frame(body, bg="#F3F1FD", height=350)
-        top_row.pack(fill="both", expand=True)
-        top_row.pack_propagate(False)
+        top_row = tk.Frame(body, bg="#F3F1FD")
+        top_row.grid(row=0, column=0, sticky="nsew")
         top_row.grid_columnconfigure(0, weight=3, uniform="top_cards")
         top_row.grid_columnconfigure(1, weight=2, uniform="top_cards")
         top_row.grid_rowconfigure(0, weight=1)
@@ -174,7 +222,7 @@ class FaceAttendanceApp:
         camera_card = tk.Frame(top_row, bg="#FFFFFF", highlightthickness=1,
                                highlightbackground="#E7E4F0")
         camera_card.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
-        tk.Label(camera_card, text="KHU VỰC CAMERA", fg="#5184B8", bg="#FFFFFF",
+        tk.Label(camera_card, text="KHU VỰC CAMERA", fg=COLOR_PRIMARY_DARK, bg="#FFFFFF",
                  font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x", padx=14, pady=(12, 6))
         self.video_label = tk.Label(
             camera_card, text="Camera chưa được bật\n\nĐồng bộ buổi điểm danh để bắt đầu",
@@ -196,7 +244,7 @@ class FaceAttendanceApp:
             bg="#F8F7FC", font=("Segoe UI", 16, "bold"),
         )
         self.attendance_countdown_label.pack(pady=(0, 7))
-        tk.Label(info_card, text="Thông tin sinh viên", fg="#5184B8", bg="#FFFFFF",
+        tk.Label(info_card, text="Thông tin sinh viên", fg=COLOR_PRIMARY_DARK, bg="#FFFFFF",
                  font=("Segoe UI", 11, "bold"), anchor="w").pack(fill="x", padx=16, pady=(8, 12))
         self.student_name_label = tk.Label(info_card, text="Chưa nhận diện", fg="#28364A",
                                            bg="#FFFFFF", font=("Segoe UI", 17, "bold"), anchor="w")
@@ -217,7 +265,7 @@ class FaceAttendanceApp:
         self.lookup_button = tk.Button(
             info_card, text="Tìm sinh viên trong toàn hệ thống",
             command=self.lookup_unknown_student, state="disabled",
-            fg="#FFFFFF", bg="#3978A8", activebackground="#2D648F",
+            fg="#FFFFFF", bg=COLOR_PRIMARY, activebackground=COLOR_PRIMARY_DARK,
             activeforeground="#FFFFFF", relief="flat", padx=10, pady=8,
             font=("Segoe UI", 9, "bold"),
         )
@@ -225,22 +273,21 @@ class FaceAttendanceApp:
         self.approve_button = tk.Button(
             info_card, text="Gửi yêu cầu giảng viên thêm vào lớp",
             command=self.send_student_request, state="disabled",
-            fg="#FFFFFF", bg="#15805D", activebackground="#116A4D",
+            fg="#FFFFFF", bg=COLOR_SUCCESS, activebackground="#116A4D",
             activeforeground="#FFFFFF", relief="flat", padx=10, pady=8,
             font=("Segoe UI", 9, "bold"),
         )
         self.approve_button.pack(fill="x", padx=16, pady=6)
 
-        list_card = tk.Frame(body, bg="#FFFFFF", height=220,
+        list_card = tk.Frame(body, bg="#FFFFFF",
                              highlightthickness=1, highlightbackground="#E7E4F0")
-        list_card.pack(fill="x", pady=(12, 0))
-        list_card.pack_propagate(False)
-        list_header = tk.Frame(list_card, bg="#7565D9", height=38)
+        list_card.grid(row=1, column=0, sticky="nsew", pady=(12, 0))
+        list_header = tk.Frame(list_card, bg=COLOR_PRIMARY, height=38)
         list_header.pack(fill="x", padx=10, pady=(10, 7))
         list_header.pack_propagate(False)
-        tk.Label(list_header, text="  Danh sách điểm danh", fg="#FFFFFF", bg="#7565D9",
+        tk.Label(list_header, text="  Danh sách điểm danh", fg="#FFFFFF", bg=COLOR_PRIMARY,
                  font=("Segoe UI", 10, "bold"), anchor="w").pack(side="left", fill="y")
-        self.attendance_count_label = tk.Label(list_header, text="0", fg="#FFFFFF", bg="#8D80E1",
+        self.attendance_count_label = tk.Label(list_header, text="0", fg="#FFFFFF", bg=COLOR_PRIMARY_DARK,
                                                font=("Segoe UI", 9, "bold"), padx=8)
         self.attendance_count_label.pack(side="right", padx=8, pady=5)
 
@@ -311,12 +358,13 @@ class FaceAttendanceApp:
     def _append_log(self, line: str):
         print(line.strip())
 
-    def _set_status(self, text: str):
+    def _set_status(self, text: str, color: str = COLOR_MUTED):
         try:
             if threading.get_ident() == self._ui_thread_id:
-                self.status_label.configure(text=text)
+                options = {"text": text, "text_color": color} if USE_CTK else {"text": text, "fg": color}
+                self.status_label.configure(**options)
             else:
-                self.root.after(0, lambda: self.status_label.configure(text=text))
+                self.root.after(0, self._set_status, text, color)
         except Exception:
             pass
 
@@ -624,111 +672,92 @@ class FaceAttendanceApp:
     def connect_session(self):
         room = self.room_entry.get().strip()
         if not room:
-            self.log("Nhập mã phòng")
+            self._set_status("Nhập mã phòng trước khi đồng bộ", COLOR_ERROR)
+            return
+        if self._syncing:
             return
         base = self._api_base()
-        url = f"{base}/api/desktop/room/{room}/session"
-        self.log(f"Đang gọi: {url}")
+        self._heartbeat_api_base = base
+        self._sync_generation += 1
+        generation = self._sync_generation
+        self._syncing = True
+        self.connect_btn.configure(state="disabled")
+        self._set_status("Đang đồng bộ session...", COLOR_PENDING)
+        self.student_status_label.configure(text="Đang đồng bộ session...", fg=COLOR_PENDING)
+        threading.Thread(
+            target=self._connect_session_worker,
+            args=(generation, base, room),
+            daemon=True,
+        ).start()
+
+    def _queue_sync_status(self, generation: int, message: str):
         try:
-            r = requests.get(url, timeout=8)
-            text = (r.text or "").strip()
-            if not text:
-                self.log(
-                    f"Lỗi đồng bộ: server trả body rỗng (HTTP {r.status_code}). "
-                    f"Kiểm tra API đang chạy và địa chỉ {base}"
-                )
-                return
+            self.root.after(0, self._apply_sync_status, generation, message)
+        except Exception:
+            pass
+
+    def _apply_sync_status(self, generation: int, message: str):
+        if self._closing or generation != self._sync_generation:
+            return
+        self._set_status(message, COLOR_PENDING)
+        self.student_status_label.configure(text=message, fg=COLOR_PENDING)
+
+    def _connect_session_worker(self, generation: int, base: str, room: str):
+        url = f"{base}/api/desktop/room/{room}/session"
+        try:
+            response = requests.get(url, timeout=8)
+            body = (response.text or "").strip()
+            if not body:
+                raise RuntimeError(f"Server trả dữ liệu rỗng (HTTP {response.status_code}).")
             try:
-                data = r.json()
-            except Exception:
-                self.log(
-                    f"Lỗi đồng bộ: không phải JSON (HTTP {r.status_code}): {text[:200]}"
-                )
-                return
-            if r.status_code >= 400:
-                self.log(f"Lỗi server HTTP {r.status_code}: {data}")
-                return
+                data = response.json()
+            except Exception as exc:
+                raise RuntimeError(f"Server trả dữ liệu không hợp lệ (HTTP {response.status_code}).") from exc
+            if response.status_code >= 400:
+                detail = data.get("detail") if isinstance(data, dict) else None
+                raise RuntimeError(f"Server HTTP {response.status_code}: {detail or 'Không đồng bộ được session.'}")
             if not data.get("found"):
-                self.log(
-                    f"Không có session mở cho phòng '{room}'. "
-                    "Hãy mở buổi điểm danh trên web (GV) với đúng mã phòng."
-                )
-                return
-            self.session_id = data["session_id"]
-            self.room = room
-            self.class_name = data.get("class_name", "")
-            self._start_attendance_countdown(
-                data.get("start_time"), data.get("late_after_seconds")
-            )
-            # Thu thập mọi mẫu embedding (mỗi SV có thể nhiều ảnh)
+                raise RuntimeError(f"Không có session mở cho phòng {room}. Hãy mở buổi điểm danh trên web trước.")
+
+            self._queue_sync_status(generation, "Đang nạp dữ liệu khuôn mặt...")
+            students = data.get("students", [])
+            students_by_id = {int(student["id"]): student for student in students}
             raw_samples = []
             sample_source_ids = {}
-            self.students_by_id = {int(s["id"]): s for s in data.get("students", [])}
-            self.attendance_rows.clear()
-            for row_id in self.attendance_table.get_children():
-                self.attendance_table.delete(row_id)
-            self.unknown_rows = 0
-            self._unknown_active_iid = None
-            self._unknown_candidate = None
-            self._candidate_query_embedding = None
-            self._unknown_embedding = None
-            self._unknown_frame = None
-            self._lookup_in_progress = False
-            self._sent_request_student_ids.clear()
-            self._request_in_progress_ids.clear()
-            self.lookup_button.configure(state="disabled", text="Tìm sinh viên trong toàn hệ thống")
-            self.approve_button.configure(state="disabled", text="Gửi yêu cầu giảng viên thêm vào lớp")
-            for row_id in self.unknown_table.get_children():
-                self.unknown_table.delete(row_id)
-            self.attendance_tabs.tab(self.unknown_tab, text="Sinh viên chưa nhận diện (0)")
-            self.attendance_count_label.configure(text="0")
-            self.student_name_label.configure(text="Chưa nhận diện")
-            self.student_code_label.configure(text="Mã sinh viên: —")
-            self.student_class_label.configure(text=f"Lớp: {self.class_name or '—'}")
-            self.student_status_label.configure(text="Đưa khuôn mặt vào khung hình", fg="#667085")
-            self.student_time_label.configure(text="Thời gian: —")
-            for s in data.get("students", []):
-                embs = s.get("embeddings") or []
-                face_ids = s.get("embedding_face_ids") or []
-                if not embs and s.get("embedding") is not None:
-                    embs = [s["embedding"]]
-                sample_source_ids[s["id"]] = []
-                for index, e in enumerate(embs):
-                    emb = np.array(e, dtype=np.float32).flatten()
-                    emb = emb / (np.linalg.norm(emb) + 1e-8)
-                    raw_samples.append((s["id"], s["full_name"], emb))
-                    sample_source_ids[s["id"]].append(
+            for student in students:
+                embeddings = student.get("embeddings") or []
+                face_ids = student.get("embedding_face_ids") or []
+                if not embeddings and student.get("embedding") is not None:
+                    embeddings = [student["embedding"]]
+                sample_source_ids[student["id"]] = []
+                for index, embedding in enumerate(embeddings):
+                    normalized = np.asarray(embedding, dtype=np.float32).flatten()
+                    normalized /= np.linalg.norm(normalized) + 1e-8
+                    raw_samples.append((student["id"], student["full_name"], normalized))
+                    sample_source_ids[student["id"]].append(
                         face_ids[index] if index < len(face_ids) else index + 1
                     )
-            # Train templates: centroid + giữ samples
-            self.gallery = train_templates(raw_samples)
-            n_sv = len(self.gallery)
-            n_samples = len(raw_samples)
-            if n_sv == 0:
+
+            gallery = train_templates(raw_samples)
+            gallery_empty_message = ""
+            if not gallery:
                 enrolled_count = int(data.get("enrolled_count", 0))
                 approved_face_count = int(data.get("approved_face_count", 0))
                 if enrolled_count == 0:
-                    self._gallery_empty_message = (
-                        "Lớp chưa có sinh viên — bấm Đồng bộ session sau khi giảng viên thêm"
-                    )
+                    gallery_empty_message = "Lớp chưa có sinh viên — bấm Đồng bộ session sau khi giảng viên thêm"
                 elif approved_face_count == 0:
-                    self._gallery_empty_message = (
-                        f"Có {enrolled_count} SV trong lớp nhưng chưa có ảnh khuôn mặt được admin duyệt"
-                    )
+                    gallery_empty_message = f"Có {enrolled_count} SV trong lớp nhưng chưa có ảnh khuôn mặt được admin duyệt"
                 else:
-                    self._gallery_empty_message = (
-                        f"Có {enrolled_count} SV, {approved_face_count} ảnh đã duyệt nhưng không tạo được mẫu SFace"
-                    )
-            else:
-                self._gallery_empty_message = ""
-            self.log(
-                f"Đồng bộ OK: {self.class_name} | session#{self.session_id} | "
-                f"{n_sv} SV | {n_samples} mẫu (đã train centroid)"
-            )
-            if n_sv == 0:
-                self.log(self._gallery_empty_message)
-            for uid, name, centroid, samples in self.gallery:
-                self.log(f"  · {name}: {len(samples)} ảnh")
+                    gallery_empty_message = f"Có {enrolled_count} SV, {approved_face_count} ảnh đã duyệt nhưng không tạo được mẫu SFace"
+
+            diagnostics = [
+                f"Đồng bộ OK: {data.get('class_name', '')} | session#{data['session_id']} | "
+                f"{len(gallery)} SV | {len(raw_samples)} mẫu (đã train centroid)"
+            ]
+            if not gallery:
+                diagnostics.append(gallery_empty_message)
+            for user_id, name, _centroid, samples in gallery:
+                diagnostics.append(f"  · {name}: {len(samples)} ảnh")
                 if len(samples) > 1:
                     pair_scores = [
                         (i, j, float(np.dot(samples[i], samples[j]) /
@@ -737,35 +766,98 @@ class FaceAttendanceApp:
                         for i in range(len(samples))
                         for j in range(i + 1, len(samples))
                     ]
-                    source_ids = sample_source_ids.get(uid, [])
-                    per_sample = []
+                    source_ids = sample_source_ids.get(user_id, [])
+                    sample_means = []
                     for i in range(len(samples)):
                         related = [score for a, b, score in pair_scores if i in (a, b)]
-                        sid = source_ids[i] if i < len(source_ids) else i + 1
-                        per_sample.append((sum(related) / len(related), sid))
-                    outlier_mean, outlier_id = min(per_sample)
-                    self.log(
+                        face_id = source_ids[i] if i < len(source_ids) else i + 1
+                        sample_means.append((sum(related) / len(related), face_id))
+                    outlier_mean, outlier_id = min(sample_means)
+                    diagnostics.append(
                         f"  Kiểm tra ảnh đăng ký của {name}: "
                         f"sim cặp thấp nhất={min(x[2] for x in pair_scores):.3f}, "
                         f"trung bình={sum(x[2] for x in pair_scores) / len(pair_scores):.3f}; "
                         f"mẫu lệch nhất=#{outlier_id} (sim TB {outlier_mean:.3f})"
                     )
-            rebuilt = sum(int(s.get("embeddings_rebuilt", 0)) for s in data.get("students", []))
-            cached = sum(int(s.get("embeddings_from_cache", 0)) for s in data.get("students", []))
-            self.log(f"Embedding ảnh đăng ký: tạo lại {rebuilt} | dùng cache {cached}")
-            if n_sv == 0:
-                self.log(
-                    "Cảnh báo: chưa có SV nào có khuôn mặt đã duyệt trong lớp này."
-                )
-            self.status_label.configure(text=f"Edge | {self.class_name} | {room}")
-            self.start_btn.configure(state="normal")
+            rebuilt = sum(int(student.get("embeddings_rebuilt", 0)) for student in students)
+            cached = sum(int(student.get("embeddings_from_cache", 0)) for student in students)
+            diagnostics.append(f"Embedding ảnh đăng ký: tạo lại {rebuilt} | dùng cache {cached}")
+            if not gallery:
+                diagnostics.append("Cảnh báo: chưa có SV nào có khuôn mặt đã duyệt trong lớp này.")
+
+            result = {
+                "data": data,
+                "room": room,
+                "gallery": gallery,
+                "students_by_id": students_by_id,
+                "gallery_empty_message": gallery_empty_message,
+                "diagnostics": diagnostics,
+            }
+            self.root.after(0, self._finish_session_sync, generation, result)
+        except requests.exceptions.Timeout:
+            self._finish_session_sync_error(generation, "Server không phản hồi sau 8 giây. Kiểm tra địa chỉ API và kết nối mạng.")
         except requests.exceptions.ConnectionError:
-            self.log(
-                f"Không kết nối được server {base}. "
-                "Chạy uvicorn --host 0.0.0.0 --port 8000 và kiểm tra IP/firewall."
-            )
-        except Exception as e:
-            self.log(f"Lỗi đồng bộ server: {e}")
+            self._finish_session_sync_error(generation, f"Không kết nối được server {base}. Kiểm tra API, IP và firewall.")
+        except Exception as exc:
+            self._finish_session_sync_error(generation, str(exc))
+
+    def _finish_session_sync_error(self, generation: int, message: str):
+        try:
+            self.root.after(0, self._apply_session_sync_error, generation, message)
+        except Exception:
+            pass
+
+    def _apply_session_sync_error(self, generation: int, message: str):
+        if self._closing or generation != self._sync_generation:
+            return
+        self._syncing = False
+        self.connect_btn.configure(state="normal")
+        short_message = message[:150]
+        self._set_status(f"Lỗi đồng bộ: {short_message}", COLOR_ERROR)
+        self.student_status_label.configure(text=f"Lỗi đồng bộ: {short_message}", fg=COLOR_ERROR)
+        self.log(f"Lỗi đồng bộ server: {message}")
+
+    def _finish_session_sync(self, generation: int, result: dict):
+        if self._closing or generation != self._sync_generation:
+            return
+        data = result["data"]
+        self._syncing = False
+        self.connect_btn.configure(state="normal")
+        self.session_id = data["session_id"]
+        self.room = result["room"]
+        self.class_name = data.get("class_name", "")
+        self.students_by_id = result["students_by_id"]
+        self.gallery = result["gallery"]
+        self._gallery_empty_message = result["gallery_empty_message"]
+        self._start_attendance_countdown(data.get("start_time"), data.get("late_after_seconds"))
+
+        self.attendance_rows.clear()
+        for row_id in self.attendance_table.get_children():
+            self.attendance_table.delete(row_id)
+        self.unknown_rows = 0
+        self._unknown_active_iid = None
+        self._unknown_candidate = None
+        self._candidate_query_embedding = None
+        self._unknown_embedding = None
+        self._unknown_frame = None
+        self._lookup_in_progress = False
+        self._sent_request_student_ids.clear()
+        self._request_in_progress_ids.clear()
+        self.lookup_button.configure(state="disabled", text="Tìm sinh viên trong toàn hệ thống")
+        self.approve_button.configure(state="disabled", text="Gửi yêu cầu giảng viên thêm vào lớp")
+        for row_id in self.unknown_table.get_children():
+            self.unknown_table.delete(row_id)
+        self.attendance_tabs.tab(self.unknown_tab, text="Sinh viên chưa nhận diện (0)")
+        self.attendance_count_label.configure(text="0")
+        self.student_name_label.configure(text="Chưa nhận diện")
+        self.student_code_label.configure(text="Mã sinh viên: —")
+        self.student_class_label.configure(text=f"Lớp: {self.class_name or '—'}")
+        self.student_status_label.configure(text="Đưa khuôn mặt vào khung hình", fg=COLOR_MUTED)
+        self.student_time_label.configure(text="Thời gian: —")
+        for diagnostic in result["diagnostics"]:
+            self.log(diagnostic)
+        self._set_status(f"Edge | {self.class_name} | {self.room}", COLOR_SUCCESS)
+        self.start_btn.configure(state="normal")
 
     def toggle_camera(self):
         if not HAS_CV2:
@@ -1037,6 +1129,9 @@ class FaceAttendanceApp:
         self.root.mainloop()
 
     def _on_close(self):
+        self._closing = True
+        self._heartbeat_stop.set()
+        self._sync_generation += 1
         self.running = False
         if self.cap:
             self.cap.release()

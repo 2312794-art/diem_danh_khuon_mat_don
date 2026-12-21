@@ -1,5 +1,5 @@
 from pydantic import BaseModel, EmailStr, Field
-from typing import Optional, List
+from typing import Optional, List, Literal
 from datetime import datetime
 from database import UserRole, AttendanceStatus, FaceDataStatus
 
@@ -236,6 +236,11 @@ class DesktopResult(BaseModel):
     room: Optional[str] = None
     device_info: Optional[str] = None
     latency_ms: Optional[float] = None
+
+
+class DesktopHeartbeat(BaseModel):
+    station_id: str = Field(..., min_length=1, max_length=128)
+    camera_status: Literal["running", "stopped", "unavailable"]
 
 
 class DesktopFaceLookup(BaseModel):
